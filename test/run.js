@@ -1970,7 +1970,7 @@ async function test(name, fn) {
   /** 起一个真实 App（随机端口），返回 { app, port, stop }。 */
   async function startTestApp(overrides = {}) {
     const dir = tmpDir(overrides.tag || 'app');
-    const app = new App({ dataDir: dir, mode: 'mock', port: 0, cookieSecure: false, ...overrides.options });
+    const app = new App({ dataDir: dir, mode: 'mock', port: 0, cookieSecure: false, quietIpGuide: true, ...overrides.options });
     const server = app.start();
     await new Promise((resolve) => server.once('listening', resolve));
     return {
@@ -2042,7 +2042,7 @@ async function test(name, fn) {
 
   await test('首次启动生成 data/INITIAL_PASSWORD.txt（0600），已有 data 时不覆盖', async () => {
     const dir = tmpDir('initial-password');
-    const first = new App({ dataDir: dir, mode: 'mock', port: 0 });
+    const first = new App({ dataDir: dir, mode: 'mock', port: 0, quietIpGuide: true });
     first.start();
     await new Promise((resolve) => first.server.once('listening', resolve));
     const file = path.join(dir, 'INITIAL_PASSWORD.txt');
@@ -2059,7 +2059,7 @@ async function test(name, fn) {
 
     // 第二次启动：同一 data 目录，口令已存在（sync.db 里没有，但 .master.key 已存在）
     // 关键断言：不得覆盖已有口令文件
-    const second = new App({ dataDir: dir, mode: 'mock', port: 0 });
+    const second = new App({ dataDir: dir, mode: 'mock', port: 0, quietIpGuide: true });
     second.start();
     await new Promise((resolve) => second.server.once('listening', resolve));
     const contentAfter = fs.readFileSync(file, 'utf8');
@@ -2217,6 +2217,73 @@ async function test(name, fn) {
       assert.strictEqual(run.json.result.stats.delivered, 1, '应回传 1 单');
       const orders = await requestJson(running.port, { pathname: '/api/orders', headers });
       assert.strictEqual(orders.json.orders[0].status, 'delivered');
+    } finally {
+      await running.stop();
+    }
+  });
+
+  await test('/api/health 带 network.localIpv4，且模拟模式下探测端点拒绝外发', async () => {
+    let probeCalls = 0;
+    const running = await startTestApp({
+      tag: 'ip-guide-mock',
+      options: {
+        probeIp: async () => {
+          probeCalls += 1;
+          return { ip: '203.0.113.7', source: 'test' };
+        },
+      },
+    });
+    try {
+      const health = await requestJson(running.port, { pathname: '/api/health' });
+      assert.ok(Array.isArray(health.json.network.localIpv4), 'health 应带 network.localIpv4');
+      assert.strictEqual(health.json.network.publicIp, null, '模拟模式不应有公网 IP');
+
+      const login = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/auth/login',
+        body: { password: running.app.adminPassword },
+      });
+      const headers = { Cookie: login.headers['set-cookie'][0].split(';')[0] };
+      const probe = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/network/probe',
+        headers,
+        body: {},
+      });
+      assert.strictEqual(probe.status, 400, '模拟模式必须拒绝探测');
+      assert.match(probe.json.error, /模拟模式/);
+      assert.strictEqual(probeCalls, 0, '模拟模式不得调用探测函数（守住不外发承诺）');
+    } finally {
+      await running.stop();
+    }
+  });
+
+  await test('真实模式下探测端点返回公网 IP 并写回 health', async () => {
+    const running = await startTestApp({
+      tag: 'ip-guide-real',
+      options: {
+        probeIp: async () => ({ ip: '203.0.113.9', source: 'test' }),
+      },
+    });
+    try {
+      // 把这个测试实例切到真实模式（仅用于验证探测端点，不会真的连聚水潭）
+      running.app.settings.mode = 'real';
+      const login = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/auth/login',
+        body: { password: running.app.adminPassword },
+      });
+      const headers = { Cookie: login.headers['set-cookie'][0].split(';')[0] };
+      const probe = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/network/probe',
+        headers,
+        body: {},
+      });
+      assert.strictEqual(probe.status, 200);
+      assert.strictEqual(probe.json.network.publicIp, '203.0.113.9');
+      const health = await requestJson(running.port, { pathname: '/api/health' });
+      assert.strictEqual(health.json.network.publicIp, '203.0.113.9', '探测结果应写回 health');
     } finally {
       await running.stop();
     }

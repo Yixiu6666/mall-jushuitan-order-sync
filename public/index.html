@@ -186,6 +186,11 @@
           <label class="field"><span>店铺编号 shop_id</span><input id="jstShopId" placeholder="仅支持「商家自有商城」站点" /></label>
           <p class="note">接口：<code>/open/jushuitan/orders/upload</code>、<code>/open/logistic/query</code>，版本 <code>2</code>。</p>
           <div class="token-box">
+            <div class="token-head"><span>IP 白名单</span><button id="probeIpBtn" class="mini" type="button">重新探测</button></div>
+            <div id="ipWhitelist" class="token-status">尚未探测</div>
+            <p class="note">聚水潭校验调用方出口 IP。把上面显示的公网 IP 填进聚水潭开放平台的白名单，否则真实接口会被拒绝。</p>
+          </div>
+          <div class="token-box">
             <div class="token-head"><span>令牌状态</span><button id="refreshTokenBtn" class="mini" type="button">立即续期</button></div>
             <div id="tokenStatus" class="token-status">未配置</div>
           </div>

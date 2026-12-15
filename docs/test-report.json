@@ -1,7 +1,7 @@
 {
-  "ranAt": "2026-12-15T09:05:33.176Z",
-  "total": 77,
-  "passed": 77,
+  "ranAt": "2026-12-15T09:16:53.325Z",
+  "total": 79,
+  "passed": 79,
   "failed": 0,
   "cases": [
     {
@@ -310,6 +310,14 @@
     },
     {
       "name": "模拟 ERP 发货不传 items 时自动按商城明细构造，回传能通过商品行校验",
+      "ok": true
+    },
+    {
+      "name": "/api/health 带 network.localIpv4，且模拟模式下探测端点拒绝外发",
+      "ok": true
+    },
+    {
+      "name": "真实模式下探测端点返回公网 IP 并写回 health",
       "ok": true
     }
   ]

@@ -12,7 +12,9 @@
  */
 
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
@@ -26,6 +28,72 @@ const { SyncEngine } = require('../src/engine');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const MASK = '***configured***';
+
+/** 公网出口 IP 探测服务：两个独立来源，任一成功即返回；全部失败返回 null。 */
+const PUBLIC_IP_PROBES = ['https://api.ipify.org', 'https://ifconfig.me/ip'];
+
+/**
+ * 本机局域网 IP（非回环的 IPv4）。聚水潭白名单要填的是公网出口 IP，
+ * 但同机房/内网直连时也可能需要这个，所以一并展示。
+ * @returns {string[]} 例如 ['192.168.1.23']
+ */
+function localIpv4Addresses() {
+  const result = [];
+  for (const addresses of Object.values(os.networkInterfaces())) {
+    for (const addr of addresses || []) {
+      if (addr.family === 'IPv4' && !addr.internal) result.push(addr.address);
+    }
+  }
+  return result;
+}
+
+/**
+ * 探测公网出口 IP。只读、带超时、失败静默，绝不阻塞启动。
+ 仅真实模式调用——模拟模式承诺不发起任何外部请求。
+ * @param {number} timeoutMs
+ * @returns {Promise<{ip: string, source: string} | null>}
+ */
+function probePublicIp(timeoutMs = 4000) {
+  const attempt = (url) =>
+    new Promise((resolve) => {
+      let settled = false;
+      const done = (value) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      try {
+        const target = new URL(url);
+        const req = https.request(
+          { hostname: target.hostname, path: target.pathname, method: 'GET', timeout: timeoutMs },
+          (res) => {
+            const chunks = [];
+            res.on('data', (c) => chunks.push(c));
+            res.on('end', () => {
+              const text = Buffer.concat(chunks).toString('utf8').trim();
+              done(/^\d{1,3}(\.\d{1,3}){3}$/.test(text) ? text : null);
+            });
+          },
+        );
+        req.on('timeout', () => {
+          req.destroy();
+          done(null);
+        });
+        req.on('error', () => done(null));
+        req.end();
+      } catch {
+        done(null);
+      }
+    });
+
+  return (async () => {
+    for (const url of PUBLIC_IP_PROBES) {
+      const ip = await attempt(url);
+      if (ip) return { ip, source: url };
+    }
+    return null;
+  })();
+}
 
 /**
  * 默认物流公司映射（聚水潭编码 -> 企微管家商城编码）。
@@ -122,7 +190,11 @@ function serveStatic(req, res, pathname) {
 }
 
 class App {
-  constructor({ dataDir, mode = 'mock', host, cookieSecure, port } = {}) {
+  constructor({ dataDir, mode = 'mock', host, cookieSecure, port, probeIp, quietIpGuide = false } = {}) {
+    // 可注入的公网 IP 探测函数，供测试替换，避免测试真的联网
+    this.probeIp = probeIp || probePublicIp;
+    // 测试时关闭 IP 引导输出，避免污染测试日志
+    this.quietIpGuide = quietIpGuide;
     this.dataDir = dataDir || path.join(__dirname, '..', 'data');
     fs.mkdirSync(this.dataDir, { recursive: true });
 
@@ -334,6 +406,7 @@ class App {
     this.server.listen(port, this.host, () => {
       const shown = this.host === '0.0.0.0' ? '0.0.0.0（全部网卡）' : this.host;
       console.log(`订单同步服务已启动: http://${this.host}:${port}（监听 ${shown}）`);
+      this.printIpGuide();
       if (this.host === '0.0.0.0') {
         console.log('  提示：已监听全部网卡，请确认已配置防火墙与反向代理/HTTPS。');
       }
@@ -349,6 +422,43 @@ class App {
     });
     this.reschedule();
     return this.server;
+  }
+
+  /**
+   * 打印聚水潭 IP 白名单引导。
+   * 聚水潭开放平台校验调用方出口 IP，本地部署的用户需要知道往白名单里填什么。
+   * 模拟模式不发起任何外部请求，所以只给出手动查询命令；真实模式自动探测并打印。
+   */
+  printIpGuide() {
+    if (this.quietIpGuide) return;
+    const local = localIpv4Addresses();
+    console.log('');
+    console.log('聚水潭开放平台需要配置 IP 白名单，否则真实接口会被拒绝。');
+    if (local.length) {
+      console.log(`  本机局域网 IP：${local.join('、')}`);
+    }
+    if (this.settings.mode === 'real') {
+      // 探测是异步的，让口令等同步日志先打完，结果追加在最后
+      setImmediate(() => {
+        this.probeIp()
+          .then((found) => {
+            if (found) {
+              this.publicIp = found.ip;
+              console.log(`  公网出口 IP：${found.ip}   ← 把这个填进聚水潭白名单`);
+            } else {
+              console.log('  公网出口 IP：自动探测失败，请手动执行 curl -s https://api.ipify.org');
+            }
+            console.log('  注意：家庭宽带与部分公司网络的出口 IP 会变，变了要同步更新白名单。');
+          })
+          .catch(() => {
+            console.log('  公网出口 IP：自动探测失败，请手动执行 curl -s https://api.ipify.org');
+          });
+      });
+    } else {
+      console.log('  公网出口 IP：模拟模式不探测。切到真实模式后启动时会自动显示，');
+      console.log('                或手动执行 curl -s https://api.ipify.org');
+    }
+    console.log('');
   }
 
   /**
@@ -476,6 +586,11 @@ class App {
         nodeVersion: process.version,
         dataDirWritable: this.isDataDirWritable(),
         uptimeSeconds: Math.round(process.uptime()),
+        // 聚水潭白名单引导用的网络信息，均为本机只读信息，不含凭证
+        network: {
+          localIpv4: localIpv4Addresses(),
+          publicIp: this.publicIp || null,
+        },
       });
     }
 
@@ -658,7 +773,19 @@ class App {
         return sendJson(res, 400, { error: '未知操作' });
       }
 
-      if (req.method === 'GET' && pathname === '/api/runs') {
+      if (req.method === 'POST' && pathname === '/api/network/probe') {
+        if (this.settings.mode !== 'real') {
+          return sendJson(res, 400, { error: '模拟模式不发起外部请求，无需探测公网 IP' });
+        }
+        const found = await this.probeIp();
+        if (found) this.publicIp = found.ip;
+        return sendJson(res, 200, {
+          ok: true,
+          network: { localIpv4: localIpv4Addresses(), publicIp: found ? found.ip : null },
+        });
+      }
+
+    if (req.method === 'GET' && pathname === '/api/runs') {
         return sendJson(res, 200, { runs: this.store.listRuns({ limit: 50 }) });
       }
 

@@ -185,6 +185,55 @@
     btn.disabled = !info.canRefresh || state.settings?.mode !== 'real';
   }
 
+  /** 聚水潭 IP 白名单引导：展示本机局域网 IP 与公网出口 IP。 */
+  function renderIpWhitelist(network) {
+    const box = $('#ipWhitelist');
+    const btn = $('#probeIpBtn');
+    if (!box || !btn) return;
+    const info = network || {};
+    const isReal = state.settings?.mode === 'real';
+    btn.disabled = !isReal;
+    const lines = [];
+    if (info.localIpv4 && info.localIpv4.length) {
+      lines.push(`局域网 IP：${info.localIpv4.join('、')}`);
+    }
+    if (info.publicIp) {
+      lines.push(`公网出口 IP：${info.publicIp}   ← 填进聚水潭白名单`);
+      box.className = 'token-status ok';
+    } else {
+      lines.push(isReal ? '公网出口 IP：尚未探测到，点「重新探测」' : '模拟模式不探测公网 IP，切到真实模式后可用');
+      box.className = 'token-status';
+    }
+    box.textContent = lines.join('\n');
+    box.style.whiteSpace = 'pre-line';
+  }
+
+  $('#probeIpBtn').addEventListener('click', async () => {
+    const btn = $('#probeIpBtn');
+    btn.disabled = true;
+    $('#ipWhitelist').textContent = '探测中…';
+    try {
+      const data = await api('/api/network/probe', { method: 'POST', body: '{}' });
+      renderIpWhitelist(data.network);
+      if (!data.network.publicIp) toast('公网 IP 探测失败，请手动执行 curl -s https://api.ipify.org', true);
+    } catch (error) {
+      if (error.message !== '未登录') toast(error.message, true);
+      renderIpWhitelist(null);
+    } finally {
+      btn.disabled = state.settings?.mode !== 'real';
+    }
+  });
+
+  async function loadNetworkInfo() {
+    try {
+      const res = await fetch('/api/health', { credentials: 'same-origin' });
+      const data = await res.json();
+      renderIpWhitelist(data.network);
+    } catch {
+      renderIpWhitelist(null);
+    }
+  }
+
   // ---------- 数据加载 ----------
   async function refreshAll() {
     try {
@@ -197,6 +246,7 @@
       await loadAfterSales();
       await loadRuns();
       await loadPending();
+      await loadNetworkInfo();
     } catch (error) {
       if (error.message !== '未登录') toast(error.message, true);
     }
