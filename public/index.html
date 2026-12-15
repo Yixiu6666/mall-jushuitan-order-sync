@@ -181,18 +181,16 @@
           <div class="panel-head"><h3>聚水潭开放平台</h3></div>
           <label class="field"><span>App Key</span><input id="jstAppKey" placeholder="开放平台应用 Key" /></label>
           <label class="field"><span>App Secret</span><input id="jstAppSecret" type="password" placeholder="留空表示保持不变" /></label>
-          <label class="field"><span>Access Token</span><input id="jstAccessToken" type="password" placeholder="授权后获得，有效期 30 天" /></label>
-          <label class="field"><span>Refresh Token</span><input id="jstRefreshToken" type="password" placeholder="用于到期前续期；留空表示保持不变" /></label>
           <label class="field"><span>店铺编号 shop_id</span><input id="jstShopId" placeholder="仅支持「商家自有商城」站点" /></label>
-          <p class="note">接口：<code>/open/jushuitan/orders/upload</code>、<code>/open/logistic/query</code>，版本 <code>2</code>。</p>
+          <p class="note">只需填 App Key、App Secret 和店铺编号。访问令牌由程序自动获取和续期，无需手工填写。</p>
           <div class="token-box">
             <div class="token-head"><span>IP 白名单</span><button id="probeIpBtn" class="mini" type="button">重新探测</button></div>
             <div id="ipWhitelist" class="token-status">尚未探测</div>
             <p class="note">聚水潭校验调用方出口 IP。把上面显示的公网 IP 填进聚水潭开放平台的白名单，否则真实接口会被拒绝。</p>
           </div>
           <div class="token-box">
-            <div class="token-head"><span>令牌状态</span><button id="refreshTokenBtn" class="mini" type="button">立即续期</button></div>
-            <div id="tokenStatus" class="token-status">未配置</div>
+            <div class="token-head"><span>连接状态</span><button id="refreshTokenBtn" class="mini" type="button">立即检查</button></div>
+            <div id="tokenStatus" class="token-status">尚未连接</div>
           </div>
         </div>
       </div>

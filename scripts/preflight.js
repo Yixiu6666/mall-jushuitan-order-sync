@@ -15,7 +15,38 @@ const path = require('path');
 
 const MIN_NODE_MAJOR = 22;
 const MIN_NODE_MINOR = 5;
-const NODE_DOWNLOAD_URL = 'https://nodejs.org/zh-cn/download';
+/**
+ * 预置运行时的说明。
+ *
+ * 项目自带 runtime/<platform>/node，正常情况下用户不需要自己装 Node。
+ * 所以版本不足时不再让用户去 nodejs.org 下载——那等于把预置方案废掉了。
+ * 只在「预置运行时缺失/损坏」时提示重新获取完整项目。
+ */
+const RUNTIME_HINT = '预置的 Node 运行时缺失或损坏，请重新解压部署包或重新克隆完整项目。';
+
+/** 平台标识 → runtime 子目录名。未知平台返回 null（调用方回退系统 PATH）。 */
+function platformKey(platform = process.platform, arch = process.arch) {
+  const key = `${platform}-${arch}`;
+  const known = ['darwin-arm64', 'darwin-x64', 'win32-x64', 'linux-x64'];
+  return known.includes(key) ? key : null;
+}
+
+/**
+ * 解析预置运行时路径。
+ * @returns {string|null} 存在且可执行的二进制路径，否则 null
+ */
+function resolveBundledRuntime(projectRoot, platform = process.platform, arch = process.arch) {
+  const key = platformKey(platform, arch);
+  if (!key) return null;
+  const exe = platform === 'win32' ? 'node.exe' : 'node';
+  const candidate = path.join(projectRoot, 'runtime', key, exe);
+  try {
+    fs.accessSync(candidate, fs.constants.X_OK);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
 
 /** 解析 "v22.5.1" / "22.4.0" 为 {major, minor, patch}。 */
 function parseVersion(version) {
@@ -65,8 +96,9 @@ function runPreflight({ currentNode = process.version, projectRoot, silent = fal
     errors.push(
       [
         `当前 Node 版本 ${currentNode} 不满足要求（需要 >= ${MIN_NODE_MAJOR}.${MIN_NODE_MINOR}.0）。`,
-        '本工具使用 Node 内置的 node:sqlite，版本过低会直接启动失败。',
-        `请到这里下载并安装 LTS 版本：${NODE_DOWNLOAD_URL}`,
+        RUNTIME_HINT,
+        '技术说明：本工具使用 Node 内置的 node:sqlite，版本过低会直接启动失败。',
+        '若你确实想用系统自带的 Node，请自行安装 22.5 以上版本后重试。',
       ].join('\n'),
     );
   }
@@ -86,6 +118,7 @@ function runPreflight({ currentNode = process.version, projectRoot, silent = fal
     nodeVersion: currentNode,
     nodeSupported: isNodeSupported(currentNode),
     projectRoot: root,
+    bundledRuntime: resolveBundledRuntime(root),
     dataDir,
     dataDirWritable: isDirWritable(dataDir),
     passwordFromEnv: Boolean(envPassword),
@@ -107,7 +140,16 @@ function runPreflight({ currentNode = process.version, projectRoot, silent = fal
   return { ok, errors, warnings, info };
 }
 
-module.exports = { runPreflight, isNodeSupported, parseVersion, isDirWritable, MIN_NODE_MAJOR, MIN_NODE_MINOR };
+module.exports = {
+  runPreflight,
+  isNodeSupported,
+  parseVersion,
+  isDirWritable,
+  platformKey,
+  resolveBundledRuntime,
+  MIN_NODE_MAJOR,
+  MIN_NODE_MINOR,
+};
 
 if (require.main === module) {
   const json = process.argv.includes('--json');

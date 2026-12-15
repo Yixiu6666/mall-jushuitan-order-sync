@@ -10,18 +10,28 @@ setlocal enabledelayedexpansion
 
 cd /d "%~dp0"
 
-REM 找 node
-where node >nul 2>&1
-if errorlevel 1 (
-  echo 未找到 node 命令。
-  echo 本工具需要 Node.js ^>= 22.5，请安装后重试：https://nodejs.org/zh-cn/download
-  echo 安装后请重新打开命令行窗口再运行本脚本。
-  pause
-  exit /b 1
+REM 定位 Node：优先用项目内置的 runtime\win-x64\node.exe
+set "NODE_BIN="
+if exist "%~dp0runtime\win-x64\node.exe" set "NODE_BIN=%~dp0runtime\win-x64\node.exe"
+
+if defined NODE_BIN (
+  echo 使用预置 Node 运行时：runtime\win-x64\node.exe
+) else (
+  where node >nul 2>&1
+  if errorlevel 1 (
+    echo 未找到预置 Node 运行时，系统 PATH 里也没有 node。
+    echo 请重新解压部署包或重新克隆完整项目。
+    echo 技术说明：本工具需要 Node.js ^>= 22.5，使用了内置 node:sqlite。
+    pause
+    exit /b 1
+  )
+  for /f "delims=" %%i in ('where node') do if not defined NODE_BIN set "NODE_BIN=%%i"
+  echo 未找到预置运行时，使用系统 Node：
+  "%NODE_BIN%" -v
 )
 
 REM 启动前自检
-node scripts\preflight.js
+"%NODE_BIN%" scripts\preflight.js
 if errorlevel 1 (
   echo.
   echo 自检未通过，按任意键关闭。
@@ -43,7 +53,7 @@ if "%SYNC_OPEN_BROWSER%"=="0" goto run
 start "" "%URL%"
 
 :run
-node server\index.js
+"%NODE_BIN%" server\index.js
 echo.
 echo 服务已退出。按任意键关闭。
 pause

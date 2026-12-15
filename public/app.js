@@ -161,28 +161,35 @@
     renderPending();
   });
 
-  /** 聚水潭令牌状态展示：到期时间、可否续期、不可续期的明确原因。 */
+  /** 聚水潭连接状态展示：面向普通用户，不出现技术术语。 */
   function renderTokenStatus(token) {
     const box = $('#tokenStatus');
     const btn = $('#refreshTokenBtn');
     if (!box || !btn) return;
     const info = token || {};
-    const label = {
-      missing: '未配置',
-      unknown: '获取时间未知',
-      fresh: '有效',
-      ok: '有效',
-      expiring: '即将到期',
-      expired: '已过期',
-    }[info.level] || '未知';
     const expiresIn = Number(info.expiresIn || 0);
-    const remain =
-      info.level === 'expired' || info.level === 'missing' || info.level === 'unknown' || !expiresIn
-        ? ''
-        : `，剩余约 ${Math.floor(expiresIn / 86400)} 天 ${Math.floor((expiresIn % 86400) / 3600)} 小时`;
-    box.className = `token-status ${['expired', 'expiring'].includes(info.level) ? 'bad' : info.level === 'ok' || info.level === 'fresh' ? 'ok' : ''}`;
-    box.textContent = info.message ? `${label}：${info.message}${info.level === 'expiring' || info.level === 'ok' ? remain : ''}` : label;
-    btn.disabled = !info.canRefresh || state.settings?.mode !== 'real';
+    const days = Math.floor(expiresIn / 86400);
+    let text;
+    if (state.settings?.mode !== 'real') {
+      text = '模拟模式，无需连接聚水潭';
+    } else if (!state.settings?.credentials?.jstAppKey || !state.settings?.credentials?.jstAppSecret) {
+      text = '请先填写 App Key 和 App Secret，保存后会自动连接';
+    } else if (info.level === 'ok' || info.level === 'fresh') {
+      text = days > 0 ? `已连接，令牌有效，剩余约 ${days} 天` : '已连接，令牌有效';
+    } else if (info.level === 'expiring') {
+      text = `令牌即将到期，剩余约 ${days} 天，系统会自动续期`;
+    } else if (info.level === 'missing' || info.level === 'unknown') {
+      text = '正在自动获取令牌…（点「立即执行一次」可立即触发）';
+    } else if (info.level === 'expired') {
+      text = '令牌已过期，系统会在下次执行时自动重新获取';
+    } else {
+      text = '尚未连接';
+    }
+    const bad = info.level === 'expired' || info.level === 'expiring';
+    const good = info.level === 'ok' || info.level === 'fresh';
+    box.className = `token-status ${bad ? 'bad' : good ? 'ok' : ''}`;
+    box.textContent = text;
+    btn.disabled = state.settings?.mode !== 'real';
   }
 
   /** 聚水潭 IP 白名单引导：展示本机局域网 IP 与公网出口 IP。 */
@@ -282,7 +289,7 @@
     renderMockOrderSelect();
 
     const hasMall = s.credentials.mallAppId && s.credentials.mallAppSecret;
-    const hasJst = s.credentials.jstAppKey && s.credentials.jstAppSecret && s.credentials.jstAccessToken;
+    const hasJst = s.credentials.jstAppKey && s.credentials.jstAppSecret;
     $('#mallMeta').textContent = s.mode === 'mock' ? '模拟数据源' : hasMall ? '已配置' : '未配置';
     $('#jstMeta').textContent =
       s.mode === 'mock'
@@ -308,10 +315,6 @@
     $('#jstAppKey').placeholder = s.credentials.jstAppKey ? '已配置（留空保持不变）' : '开放平台应用 Key';
     $('#jstAppSecret').value = '';
     $('#jstAppSecret').placeholder = s.credentials.jstAppSecret ? '已配置（留空保持不变）' : '尚未配置';
-    $('#jstAccessToken').value = '';
-    $('#jstAccessToken').placeholder = s.credentials.jstAccessToken ? '已配置（留空保持不变）' : '授权后获得';
-    $('#jstRefreshToken').value = '';
-    $('#jstRefreshToken').placeholder = s.credentials.jstRefreshToken ? '已配置（留空保持不变）' : '用于到期前续期';
     renderTokenStatus(s.jstToken);
 
     $('#jstShopId').value = s.jstShopId || '';
@@ -721,8 +724,6 @@
       const jstAppKey = $('#jstAppKey').value.trim();
       if (jstAppKey && jstAppKey !== '已配置') credentials.jstAppKey = jstAppKey;
       if ($('#jstAppSecret').value) credentials.jstAppSecret = $('#jstAppSecret').value;
-      if ($('#jstAccessToken').value) credentials.jstAccessToken = $('#jstAccessToken').value;
-      if ($('#jstRefreshToken').value) credentials.jstRefreshToken = $('#jstRefreshToken').value;
 
       await api('/api/settings', {
         method: 'POST',
@@ -752,16 +753,21 @@
   $('#refreshTokenBtn').addEventListener('click', async () => {
     const btn = $('#refreshTokenBtn');
     btn.disabled = true;
-    btn.textContent = '续期中…';
+    btn.textContent = '连接中…';
     try {
-      await api('/api/token/refresh', { method: 'POST', body: JSON.stringify({}) });
-      toast('聚水潭令牌已续期，新令牌已加密保存');
+      const data = await api('/api/token/refresh', { method: 'POST', body: JSON.stringify({}) });
+      const map = {
+        acquired: '已连接聚水潭，令牌获取成功',
+        refreshed: '令牌已续期',
+        'not-needed': '令牌仍然有效，无需续期',
+      };
+      toast(map[data.action] || '已连接聚水潭');
       await refreshAll();
     } catch (error) {
       toast(error.message, true);
       await refreshAll();
     } finally {
-      btn.textContent = '立即续期';
+      btn.textContent = '立即检查';
       btn.disabled = false;
     }
   });

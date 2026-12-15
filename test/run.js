@@ -690,6 +690,93 @@ async function test(name, fn) {
     assert.strictEqual(expired.tokenStatus(now).level, 'expired', '过期未续只能重新授权');
   });
 
+  await test('adapter 捕获：getInitToken 端点、POST、grant_type、6 位 code 与签名（官方 docId=23）', async () => {
+    const { JushuitanClient, signParams } = require('../src/jushuitan');
+    let captured = null;
+    const fetchImpl = async (url, init) => {
+      captured = { url, method: init.method, contentType: init.headers['Content-Type'], body: init.body };
+      return {
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({
+            code: 0,
+            msg: '执行成功',
+            data: { access_token: 'INIT-AT', refresh_token: 'INIT-RT', expires_in: 2592000, scope: 'all' },
+          });
+        },
+      };
+    };
+    const client = new JushuitanClient({
+      appKey: 'test-app-key',
+      appSecret: 'test-app-secret',
+      accessToken: null,
+      fetchImpl,
+      timeoutMs: 5000,
+    });
+    const token = await client.initToken();
+
+    assert.ok(captured, '应发出请求');
+    assert.strictEqual(captured.method, 'POST');
+    assert.ok(captured.url.endsWith('/openWeb/auth/getInitToken'), `端点应为 getInitToken，实际: ${captured.url}`);
+    assert.ok(captured.contentType.includes('application/x-www-form-urlencoded'));
+
+    const params = Object.fromEntries(new URLSearchParams(captured.body));
+    assert.strictEqual(params.app_key, 'test-app-key');
+    assert.strictEqual(params.grant_type, 'authorization_code', '官方要求 authorization_code');
+    assert.strictEqual(params.charset, 'utf-8');
+    assert.match(params.code, /^[A-Za-z0-9]{6}$/, `code 应为 6 位字母数字，实际: ${params.code}`);
+    assert.ok(/^\d+$/.test(params.timestamp), 'timestamp 应为秒级时间戳');
+
+    // 签名必须与现有 signParams 一致（官方示例向量已单独验证过）
+    const expected = signParams('test-app-secret', {
+      app_key: params.app_key,
+      timestamp: params.timestamp,
+      grant_type: params.grant_type,
+      charset: params.charset,
+      code: params.code,
+    });
+    assert.strictEqual(params.sign, expected, '签名应与 signParams 计算结果一致');
+
+    assert.deepStrictEqual(
+      {
+        accessToken: token.accessToken,
+        refreshToken: token.refreshToken,
+        expiresIn: token.expiresIn,
+      },
+      { accessToken: 'INIT-AT', refreshToken: 'INIT-RT', expiresIn: 2592000 },
+      '返回结构应与 refreshToken() 对齐',
+    );
+    assert.ok(Number.isFinite(token.obtainedAt) && token.obtainedAt > 0);
+  });
+
+  await test('getInitToken 失败（签名不匹配）抛出带 code 的明确错误', async () => {
+    const { JushuitanClient } = require('../src/jushuitan');
+    const client = new JushuitanClient({
+      appKey: 'k',
+      appSecret: '{{SECRET_czzgvrru}}',
+      accessToken: null,
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        async text() {
+          return JSON.stringify({ code: 120, msg: '验证失败,签名不匹配', data: null });
+        },
+      }),
+      timeoutMs: 5000,
+    });
+    await assert.rejects(
+      () => client.initToken(),
+      (error) => {
+        assert.ok(/签名不匹配|120/.test(error.message), `错误信息应含平台返回原因，实际: ${error.message}`);
+        assert.strictEqual(error.code, 120);
+        assert.strictEqual(error.retryable, false, '签名错误不可重试');
+        return true;
+      },
+      '签名不匹配应抛错而非返回空令牌',
+    );
+  });
+
   await test('adapter 捕获：refreshToken 端点、参数与签名（官方 docId=23）', async () => {
     const { JushuitanClient, signParams } = require('../src/jushuitan');
     let captured = null;
@@ -809,7 +896,7 @@ async function test(name, fn) {
     store.close();
   });
 
-  await test('引擎在令牌过期未续时中断真实同步，不空转', async () => {
+  await test('令牌过期后自动重新获取，不落 JST_TOKEN_EXPIRED 待处理', async () => {
     const dir = tmpDir('token-expired');
     const store = new SqliteStore(path.join(dir, 'sync.db'));
     const { JushuitanClient } = require('../src/jushuitan');
@@ -819,11 +906,22 @@ async function test(name, fn) {
       accessToken: 'EXPIRED',
       refreshToken: 'R',
       tokenObtainedAt: 1700000000 - 31 * 86400,
-      fetchImpl: async () => {
-        throw new Error('不应发请求');
+      fetchImpl: async (url) => {
+        if (!url.includes('/openWeb/auth/getInitToken')) throw new Error(`不应请求: ${url}`);
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              code: 0,
+              data: { access_token: 'NEW-AT', refresh_token: 'NEW-RT', expires_in: 2592000, scope: 'all' },
+            });
+          },
+        };
       },
     });
     let uploadCalled = false;
+    let persisted = null;
     const engine = new SyncEngine({
       store,
       settings: { jstShopId: '100', intervalMinutes: 5, backfillMinutes: 0, expressMapping: {}, skuMapping: {} },
@@ -835,6 +933,25 @@ async function test(name, fn) {
         },
         jst: {
           tokenStatus: expiredClient.tokenStatus.bind(expiredClient),
+          initToken: expiredClient.initToken.bind(expiredClient),
+          get accessToken() {
+            return expiredClient.accessToken;
+          },
+          set accessToken(v) {
+            expiredClient.accessToken = v;
+          },
+          get refreshTokenValue() {
+            return expiredClient.refreshTokenValue;
+          },
+          set refreshTokenValue(v) {
+            expiredClient.refreshTokenValue = v;
+          },
+          get tokenObtainedAt() {
+            return expiredClient.tokenObtainedAt;
+          },
+          set tokenObtainedAt(v) {
+            expiredClient.tokenObtainedAt = v;
+          },
           async uploadOrder() {
             uploadCalled = true;
           },
@@ -844,15 +961,78 @@ async function test(name, fn) {
         },
         mode: 'real',
       },
+      onTokenRenewed: async (token) => {
+        persisted = token;
+      },
       clock: () => 1700000000 * 1000,
       logger: { info() {}, warn() {}, error() {} },
     });
     store.saveState({ 'running:real': true });
     const result = await engine.runOnce({ trigger: 'timer' });
 
+    assert.ok(['success', 'partial'].includes(result.status), `应自动恢复而非中断，实际: ${result.status} ${result.message}`);
+    assert.strictEqual(expiredClient.accessToken, 'NEW-AT', '应使用新获取的令牌');
+    assert.ok(persisted, '新令牌应交给调用方持久化（加密落库）');
+    assert.strictEqual(persisted.accessToken, 'NEW-AT');
+    const expiredLogs = store.listLogs({ limit: 500 }).filter((l) => l.reason === 'JST_TOKEN_EXPIRED');
+    assert.strictEqual(expiredLogs.length, 0, '不应再要求人工重新授权');
+    const initLogs = store.listLogs({ limit: 500 }).filter((l) => l.reason === 'AUTO_INIT_TOKEN');
+    assert.strictEqual(initLogs.length, 1, '应记录一次自动获取');
+    store.close();
+  });
+
+  await test('initToken 失败时给出可操作错误并中断本轮，不静默', async () => {
+    const dir = tmpDir('token-init-fail');
+    const store = new SqliteStore(path.join(dir, 'sync.db'));
+    const { JushuitanClient } = require('../src/jushuitan');
+    const failingClient = new JushuitanClient({
+      appKey: 'k',
+      appSecret: 'bad-secret',
+      accessToken: null,
+      fetchImpl: async (url) => {
+        if (!url.includes('/openWeb/auth/getInitToken')) throw new Error(`不应请求: ${url}`);
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            // 官方签名校验失败的实际形态
+            return JSON.stringify({ code: 120, msg: '验证失败,签名不匹配', data: null });
+          },
+        };
+      },
+    });
+    let uploadCalled = false;
+    const engine = new SyncEngine({
+      store,
+      settings: { jstShopId: '100', intervalMinutes: 5, backfillMinutes: 0, expressMapping: {}, skuMapping: {} },
+      clients: {
+        mall: { async listOrders() { return { records: [], hasMore: false }; } },
+        jst: {
+          tokenStatus: failingClient.tokenStatus.bind(failingClient),
+          initToken: failingClient.initToken.bind(failingClient),
+          get accessToken() { return failingClient.accessToken; },
+          set accessToken(v) { failingClient.accessToken = v; },
+          get refreshTokenValue() { return failingClient.refreshTokenValue; },
+          set refreshTokenValue(v) { failingClient.refreshTokenValue = v; },
+          get tokenObtainedAt() { return failingClient.tokenObtainedAt; },
+          set tokenObtainedAt(v) { failingClient.tokenObtainedAt = v; },
+          async uploadOrder() { uploadCalled = true; },
+          async queryLogistics() { return { orders: [], hasNext: false }; },
+        },
+        mode: 'real',
+      },
+      logger: { info() {}, warn() {}, error() {} },
+    });
+    store.saveState({ 'running:real': true });
+    const result = await engine.runOnce({ trigger: 'timer' });
     assert.strictEqual(result.status, 'failed');
-    assert.ok(result.message.includes('令牌已过期'));
-    assert.strictEqual(uploadCalled, false, '令牌过期时不得继续上传');
+    assert.ok(/JST_INIT_TOKEN_FAILED/.test(result.message), `应给出明确原因，实际: ${result.message}`);
+    assert.strictEqual(uploadCalled, false, '获取失败时不得继续上传');
+    const failLog = store.listLogs({ limit: 500 }).find((l) => l.reason === 'JST_INIT_TOKEN_FAILED');
+    assert.ok(failLog, '应落执行记录');
+    const detail = JSON.parse(failLog.detail);
+    assert.ok(/App Secret/.test(detail.hint), '应提示检查 App Secret');
+    assert.ok(/IP/.test(detail.hint), '应提示检查 IP 白名单');
     store.close();
   });
 
@@ -2075,7 +2255,7 @@ async function test(name, fn) {
     });
   });
 
-  await test('start.sh 版本检查：模拟低版本 Node 给出下载地址提示', async () => {
+  await test('start.sh 版本检查：模拟低版本 Node 提示重新获取完整项目', async () => {
     assert.strictEqual(isNodeSupported('v22.5.0'), true, '22.5.0 是最低支持版本');
     assert.strictEqual(isNodeSupported('v22.4.0'), false, '22.4.0 不支持');
     assert.strictEqual(isNodeSupported('v22.24.0'), true);
@@ -2096,7 +2276,10 @@ async function test(name, fn) {
     assert.strictEqual(result.errors.length, 1);
     assert.ok(/18\.20\.4/.test(result.errors[0]), '提示应包含当前实际版本');
     assert.ok(/22\.5/.test(result.errors[0]), '提示应包含最低版本要求');
-    assert.ok(/nodejs\.org/.test(result.errors[0]), '提示应给出下载地址，不让用户自己猜');
+    assert.ok(
+      /预置的 Node 运行时缺失或损坏/.test(result.errors[0]),
+      '预置方案下应提示重新获取完整项目，而不是让用户自己去下载',
+    );
     assert.ok(/node:sqlite|内置/.test(result.errors[0]), '应说明为什么是这个门槛');
 
     const okResult = runPreflight({ currentNode: 'v22.24.0', projectRoot: dir, silent: true });
@@ -2122,6 +2305,149 @@ async function test(name, fn) {
     } finally {
       if (saved.host !== undefined) process.env.SYNC_HOST = saved.host;
       if (saved.secure !== undefined) process.env.SYNC_COOKIE_SECURE = saved.secure;
+    }
+  });
+
+  await test('真实模式只填 App Key + App Secret 即可创建聚水潭客户端（无需手工填令牌）', async () => {
+    const dir = tmpDir('no-token-config');
+    const app = new App({ dataDir: dir, mode: 'real', port: 0 });
+    // 只存 App Key / App Secret，不存任何 token
+    app.secrets.jstAppKey = app.cipher.encrypt('TEST-APP-KEY');
+    app.secrets.jstAppSecret = app.cipher.encrypt('TEST-APP-SECRET');
+    app.secrets.jstAccessToken = '';
+    app.secrets.jstRefreshToken = '';
+    app.rebuildClients();
+    assert.ok(app.realJst, '只有 appKey+appSecret 也应创建客户端');
+    assert.strictEqual(app.realJst.accessToken, undefined, '初始不应有令牌，等引擎自动获取');
+    await new Promise((resolve) => {
+      app.stop();
+      resolve();
+    });
+  });
+
+  await test('/api/settings 忽略传入的 token 字段，不覆盖程序已获取的令牌', async () => {
+    const running = await startTestApp({ tag: 'token-field-ignored', options: { mode: 'real' } });
+    try {
+      // 先放一个「程序已获取」的令牌
+      running.app.secrets.jstAccessToken = running.app.cipher.encrypt('PROGRAM-AT');
+      running.app.secrets.jstRefreshToken = running.app.cipher.encrypt('PROGRAM-RT');
+      running.app.saveSettings({});
+      const before = running.app.secrets.jstAccessToken;
+
+      const login = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/auth/login',
+        body: { password: running.app.adminPassword },
+      });
+      const cookie = login.headers['set-cookie'][0].split(';')[0];
+      const res = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/settings',
+        headers: { Cookie: cookie },
+        body: { credentials: { jstAccessToken: 'USER-TYPED-AT', jstRefreshToken: 'USER-TYPED-RT' } },
+      });
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(
+        running.app.secrets.jstAccessToken,
+        before,
+        '用户传入的 token 字段必须被忽略，不能覆盖程序已获取的令牌',
+      );
+      const stored = running.app.cipher.decrypt(running.app.secrets.jstAccessToken);
+      assert.strictEqual(stored, 'PROGRAM-AT');
+    } finally {
+      await running.stop();
+    }
+  });
+
+  await test('页面不再出现 Access Token / Refresh Token 字样', async () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const js = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+    for (const [name, content] of [
+      ['index.html', html],
+      ['app.js', js],
+    ]) {
+      assert.ok(!/Access Token/i.test(content), `${name} 不应出现 Access Token`);
+      assert.ok(!/Refresh Token/i.test(content), `${name} 不应出现 Refresh Token`);
+      assert.ok(!/jstAccessToken/.test(content), `${name} 不应残留 jstAccessToken 输入框引用`);
+      assert.ok(!/jstRefreshToken/.test(content), `${name} 不应残留 jstRefreshToken 输入框引用`);
+    }
+    // 输入框 id 必须已从 DOM 中移除
+    assert.ok(!/id="jstAccessToken"/.test(html));
+    assert.ok(!/id="jstRefreshToken"/.test(html));
+    // 令牌状态区保留，但改为面向用户的连接状态
+    assert.ok(/id="tokenStatus"/.test(html), '令牌状态展示区应保留');
+    assert.ok(!/getInitToken|access_token/i.test(html), '页面不应出现技术术语');
+  });
+
+  await test('预置运行时存在且可用，隔离 PATH 下仍能启动', async () => {
+    const projectRoot = path.join(__dirname, '..');
+    const { resolveBundledRuntime, platformKey } = require('../scripts/preflight');
+    // 平台映射
+    assert.strictEqual(platformKey('darwin', 'arm64'), 'darwin-arm64');
+    assert.strictEqual(platformKey('linux', 'x64'), 'linux-x64');
+    assert.strictEqual(platformKey('win32', 'x64'), 'win32-x64');
+    assert.strictEqual(platformKey('linux', 'arm64'), null, '未覆盖平台应返回 null 以回退系统 PATH');
+
+    // 本机（darwin-arm64）应能解析到预置运行时
+    const bundled = resolveBundledRuntime(projectRoot);
+    if (process.platform === 'darwin' && process.arch === 'arm64') {
+      assert.ok(bundled, 'macOS arm64 应存在预置运行时 runtime/darwin-arm64/node');
+      assert.ok(bundled.endsWith(path.join('runtime', 'darwin-arm64', 'node')));
+      // 实际执行，确认二进制可用（不只是文件存在）
+      const version = require('child_process')
+        .execFileSync(bundled, ['-v'], { encoding: 'utf8' })
+        .trim();
+      assert.ok(/^v22\./.test(version), `预置运行时版本应为 22.x，实际 ${version}`);
+    } else {
+      assert.ok(true, `当前平台 ${process.platform}-${process.arch} 未预置，跳过执行验证`);
+    }
+  });
+
+  await test('隔离 PATH（无 node）时 start.sh 用预置运行时启动并 health 200', async () => {
+    const projectRoot = path.join(__dirname, '..');
+    const port = 8799;
+    const { spawn } = require('child_process');
+    const env = {
+      ...process.env,
+      // 关键：PATH 里没有任何 node（/usr/bin 与 /bin 在 macOS 上没有 node）
+      PATH: '/usr/bin:/bin',
+      SYNC_OPEN_BROWSER: '0',
+      PORT: String(port),
+      SYNC_DATA_DIR: path.join(tmpDir('isolated-path'), 'data'),
+    };
+    const child = spawn('bash', [path.join(projectRoot, 'start.sh')], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', (d) => {
+      output += d;
+    });
+    child.stderr.on('data', (d) => {
+      output += d;
+    });
+    try {
+      // 等服务起来
+      let health = null;
+      for (let i = 0; i < 40; i += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/api/health`);
+          if (res.ok) {
+            health = await res.json();
+            break;
+          }
+        } catch {
+          /* 未就绪 */
+        }
+      }
+      assert.ok(health, `服务未在预期时间内启动。输出：\n${output}`);
+      assert.strictEqual(health.ok, true);
+      assert.ok(/预置 Node 运行时/.test(output), '应打印使用了预置运行时');
+      assert.ok(!/未找到预置运行时/.test(output), '预置运行时存在时不应回退到系统 node');
+    } finally {
+      child.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 300));
     }
   });
 

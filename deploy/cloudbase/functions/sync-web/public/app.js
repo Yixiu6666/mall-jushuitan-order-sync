@@ -161,28 +161,84 @@
     renderPending();
   });
 
-  /** 聚水潭令牌状态展示：到期时间、可否续期、不可续期的明确原因。 */
+  /** 聚水潭连接状态展示：面向普通用户，不出现技术术语。 */
   function renderTokenStatus(token) {
     const box = $('#tokenStatus');
     const btn = $('#refreshTokenBtn');
     if (!box || !btn) return;
     const info = token || {};
-    const label = {
-      missing: '未配置',
-      unknown: '获取时间未知',
-      fresh: '有效',
-      ok: '有效',
-      expiring: '即将到期',
-      expired: '已过期',
-    }[info.level] || '未知';
     const expiresIn = Number(info.expiresIn || 0);
-    const remain =
-      info.level === 'expired' || info.level === 'missing' || info.level === 'unknown' || !expiresIn
-        ? ''
-        : `，剩余约 ${Math.floor(expiresIn / 86400)} 天 ${Math.floor((expiresIn % 86400) / 3600)} 小时`;
-    box.className = `token-status ${['expired', 'expiring'].includes(info.level) ? 'bad' : info.level === 'ok' || info.level === 'fresh' ? 'ok' : ''}`;
-    box.textContent = info.message ? `${label}：${info.message}${info.level === 'expiring' || info.level === 'ok' ? remain : ''}` : label;
-    btn.disabled = !info.canRefresh || state.settings?.mode !== 'real';
+    const days = Math.floor(expiresIn / 86400);
+    let text;
+    if (state.settings?.mode !== 'real') {
+      text = '模拟模式，无需连接聚水潭';
+    } else if (!state.settings?.credentials?.jstAppKey || !state.settings?.credentials?.jstAppSecret) {
+      text = '请先填写 App Key 和 App Secret，保存后会自动连接';
+    } else if (info.level === 'ok' || info.level === 'fresh') {
+      text = days > 0 ? `已连接，令牌有效，剩余约 ${days} 天` : '已连接，令牌有效';
+    } else if (info.level === 'expiring') {
+      text = `令牌即将到期，剩余约 ${days} 天，系统会自动续期`;
+    } else if (info.level === 'missing' || info.level === 'unknown') {
+      text = '正在自动获取令牌…（点「立即执行一次」可立即触发）';
+    } else if (info.level === 'expired') {
+      text = '令牌已过期，系统会在下次执行时自动重新获取';
+    } else {
+      text = '尚未连接';
+    }
+    const bad = info.level === 'expired' || info.level === 'expiring';
+    const good = info.level === 'ok' || info.level === 'fresh';
+    box.className = `token-status ${bad ? 'bad' : good ? 'ok' : ''}`;
+    box.textContent = text;
+    btn.disabled = state.settings?.mode !== 'real';
+  }
+
+  /** 聚水潭 IP 白名单引导：展示本机局域网 IP 与公网出口 IP。 */
+  function renderIpWhitelist(network) {
+    const box = $('#ipWhitelist');
+    const btn = $('#probeIpBtn');
+    if (!box || !btn) return;
+    const info = network || {};
+    const isReal = state.settings?.mode === 'real';
+    btn.disabled = !isReal;
+    const lines = [];
+    if (info.localIpv4 && info.localIpv4.length) {
+      lines.push(`局域网 IP：${info.localIpv4.join('、')}`);
+    }
+    if (info.publicIp) {
+      lines.push(`公网出口 IP：${info.publicIp}   ← 填进聚水潭白名单`);
+      box.className = 'token-status ok';
+    } else {
+      lines.push(isReal ? '公网出口 IP：尚未探测到，点「重新探测」' : '模拟模式不探测公网 IP，切到真实模式后可用');
+      box.className = 'token-status';
+    }
+    box.textContent = lines.join('\n');
+    box.style.whiteSpace = 'pre-line';
+  }
+
+  $('#probeIpBtn').addEventListener('click', async () => {
+    const btn = $('#probeIpBtn');
+    btn.disabled = true;
+    $('#ipWhitelist').textContent = '探测中…';
+    try {
+      const data = await api('/api/network/probe', { method: 'POST', body: '{}' });
+      renderIpWhitelist(data.network);
+      if (!data.network.publicIp) toast('公网 IP 探测失败，请手动执行 curl -s https://api.ipify.org', true);
+    } catch (error) {
+      if (error.message !== '未登录') toast(error.message, true);
+      renderIpWhitelist(null);
+    } finally {
+      btn.disabled = state.settings?.mode !== 'real';
+    }
+  });
+
+  async function loadNetworkInfo() {
+    try {
+      const res = await fetch('/api/health', { credentials: 'same-origin' });
+      const data = await res.json();
+      renderIpWhitelist(data.network);
+    } catch {
+      renderIpWhitelist(null);
+    }
   }
 
   // ---------- 数据加载 ----------
@@ -197,6 +253,7 @@
       await loadAfterSales();
       await loadRuns();
       await loadPending();
+      await loadNetworkInfo();
     } catch (error) {
       if (error.message !== '未登录') toast(error.message, true);
     }
@@ -228,8 +285,11 @@
     $('#startBtn').disabled = s.running;
     $('#pauseBtn').disabled = !s.running;
 
+    $('#mockPanel').classList.toggle('hidden', s.mode !== 'mock');
+    renderMockOrderSelect();
+
     const hasMall = s.credentials.mallAppId && s.credentials.mallAppSecret;
-    const hasJst = s.credentials.jstAppKey && s.credentials.jstAppSecret && s.credentials.jstAccessToken;
+    const hasJst = s.credentials.jstAppKey && s.credentials.jstAppSecret;
     $('#mallMeta').textContent = s.mode === 'mock' ? '模拟数据源' : hasMall ? '已配置' : '未配置';
     $('#jstMeta').textContent =
       s.mode === 'mock'
@@ -255,10 +315,6 @@
     $('#jstAppKey').placeholder = s.credentials.jstAppKey ? '已配置（留空保持不变）' : '开放平台应用 Key';
     $('#jstAppSecret').value = '';
     $('#jstAppSecret').placeholder = s.credentials.jstAppSecret ? '已配置（留空保持不变）' : '尚未配置';
-    $('#jstAccessToken').value = '';
-    $('#jstAccessToken').placeholder = s.credentials.jstAccessToken ? '已配置（留空保持不变）' : '授权后获得';
-    $('#jstRefreshToken').value = '';
-    $('#jstRefreshToken').placeholder = s.credentials.jstRefreshToken ? '已配置（留空保持不变）' : '用于到期前续期';
     renderTokenStatus(s.jstToken);
 
     $('#jstShopId').value = s.jstShopId || '';
@@ -289,6 +345,7 @@
       </tr>`,
       )
       .join('');
+    renderMockOrderSelect();
   }
 
   async function loadRuns() {
@@ -356,6 +413,79 @@
     state.afterSales = data.afterSales || [];
     renderAfterSales();
   }
+
+  // ---------- 模拟操作（仅模拟模式） ----------
+
+  function renderMockOrderSelect() {
+    const select = $('#mockOrderSelect');
+    if (!select) return;
+    const current = select.value;
+    const orders = (state.orders || []).filter((o) => o.status === 'uploaded' || o.status === 'delivered');
+    select.innerHTML =
+      '<option value="">先执行一轮同步，再选择</option>' +
+      orders
+        .map(
+          (o) =>
+            `<option value="${escapeHtml(o.order_code)}">${escapeHtml(o.order_code)}（${statusLabel(o.status)}）</option>`,
+        )
+        .join('');
+    if (current && orders.some((o) => o.order_code === current)) select.value = current;
+  }
+
+  function mockOrderCode() {
+    const code = $('#mockOrderSelect').value;
+    if (!code) toast('请先在下拉框选择一笔订单', true);
+    return code;
+  }
+
+  async function mockAction(label, path, body) {
+    const box = $('#mockResult');
+    box.textContent = `${label}中…`;
+    box.className = 'check-result';
+    try {
+      const data = await api(path, { method: 'POST', body: JSON.stringify(body) });
+      box.className = 'check-result ok';
+      box.textContent = `${label}成功${data.afterSaleSn ? `，售后单号 ${data.afterSaleSn}` : ''}。点「立即执行一次」让同步跑一轮。`;
+      await refreshAll();
+    } catch (error) {
+      if (error.message !== '未登录') {
+        box.className = 'check-result bad';
+        box.textContent = `${label}失败：${error.message}`;
+      }
+    }
+  }
+
+  $('#mockSeedBtn').addEventListener('click', () =>
+    mockAction('生成模拟订单', '/api/mock/seed', { count: 3 }),
+  );
+
+  $('#mockShipBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    // 聚水潭 so_id 即商城订单号（见 src/mapping.js buildUploadPayload）
+    mockAction('模拟 ERP 发货', '/api/mock/ship', { soId: orderCode });
+  });
+
+  $('#mockAfterSaleBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    mockAction('模拟买家申请售后', '/api/mock/aftersale', { orderCode, returnType: 1, refundStatus: 1 });
+  });
+
+  $('#mockRefundBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    const as = (state.afterSales || []).find((a) => a.order_code === orderCode);
+    if (!as) {
+      toast('这笔订单还没有售后单，先点「模拟买家申请售后」并执行一轮', true);
+      return;
+    }
+    mockAction('模拟 ERP 确认退款', '/api/mock/aftersale-status', {
+      afterSaleSn: as.after_sale_sn,
+      status: 'Confirmed',
+      shopStatus: 'SUCCESS',
+    });
+  });
 
   const MALL_AS_LABEL = {
     1: '待审核',
@@ -594,8 +724,6 @@
       const jstAppKey = $('#jstAppKey').value.trim();
       if (jstAppKey && jstAppKey !== '已配置') credentials.jstAppKey = jstAppKey;
       if ($('#jstAppSecret').value) credentials.jstAppSecret = $('#jstAppSecret').value;
-      if ($('#jstAccessToken').value) credentials.jstAccessToken = $('#jstAccessToken').value;
-      if ($('#jstRefreshToken').value) credentials.jstRefreshToken = $('#jstRefreshToken').value;
 
       await api('/api/settings', {
         method: 'POST',
@@ -625,16 +753,21 @@
   $('#refreshTokenBtn').addEventListener('click', async () => {
     const btn = $('#refreshTokenBtn');
     btn.disabled = true;
-    btn.textContent = '续期中…';
+    btn.textContent = '连接中…';
     try {
-      await api('/api/token/refresh', { method: 'POST', body: JSON.stringify({}) });
-      toast('聚水潭令牌已续期，新令牌已加密保存');
+      const data = await api('/api/token/refresh', { method: 'POST', body: JSON.stringify({}) });
+      const map = {
+        acquired: '已连接聚水潭，令牌获取成功',
+        refreshed: '令牌已续期',
+        'not-needed': '令牌仍然有效，无需续期',
+      };
+      toast(map[data.action] || '已连接聚水潭');
       await refreshAll();
     } catch (error) {
       toast(error.message, true);
       await refreshAll();
     } finally {
-      btn.textContent = '立即续期';
+      btn.textContent = '立即检查';
       btn.disabled = false;
     }
   });

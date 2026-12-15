@@ -1068,3 +1068,20 @@ a {
     gap: 12px;
   }
 }
+
+/* ---------------- 模拟操作面板 ---------------- */
+.mock-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 6px 0 16px;
+}
+
+.mock-target {
+  max-width: 560px;
+}
+
+.mock-target .check-result {
+  margin-top: 12px;
+  margin-bottom: 0;
+}

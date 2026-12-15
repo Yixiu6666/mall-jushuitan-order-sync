@@ -106,7 +106,8 @@ class SyncEngine {
    *   云端无人值守，等到窗口才动作容易因连续失败而彻底过期
    * - 刷新是写操作且 refresh_token 会轮换，失败不自动重发；
    *   本轮失败只记日志，下一轮再试
-   * - 过期未续无法刷新，只能人工重新授权，此时暂停真实同步避免空转
+   * - 令牌缺失或已过期时自动调 initToken 重新获取（code 为自定义六位串，无需人工授权）
+   * - 获取/续期失败时记可操作的错误并中断本轮，避免用失效令牌空转
    *
    * @returns {Promise<{action: string, reason?: string}>}
    */
@@ -115,18 +116,16 @@ class SyncEngine {
       return { action: 'skipped', reason: 'NOT_APPLICABLE' };
     }
     const status = this.jst.tokenStatus(this.nowSeconds());
+
+    // 令牌缺失（首次启动、或从未配置过）：自动获取。
+    // 官方 docId=23 的 code 是调用方自定义的六位字符串，不需要用户去后台取。
+    if (!this.jst.accessToken || status.level === 'missing') {
+      return this.acquireInitialToken(runId, 'TOKEN_MISSING');
+    }
+
     if (status.level === 'expired') {
-      await this.store.addLog({
-        run_id: runId,
-        order_code: null,
-        direction: 'jst->mall',
-        action: 'token',
-        status: 'pending',
-        reason: 'JST_TOKEN_EXPIRED',
-        detail: JSON.stringify({ message: status.message }),
-        created_at: this.nowSeconds(),
-      });
-      return { action: 'blocked', reason: 'JST_TOKEN_EXPIRED' };
+      // 令牌已过期：不再要求「人工重新授权」——initToken 不需要人工介入，直接重新获取。
+      return this.acquireInitialToken(runId, 'TOKEN_EXPIRED');
     }
     if (status.level !== 'ok' && status.level !== 'expiring') {
       return { action: 'skipped', reason: status.reason || status.level };
@@ -134,10 +133,7 @@ class SyncEngine {
 
     try {
       const renewed = await this.jst.refreshToken();
-      // 立即更新内存中的客户端，本轮后续请求即用新令牌
-      this.jst.accessToken = renewed.accessToken;
-      this.jst.refreshTokenValue = renewed.refreshToken;
-      this.jst.tokenObtainedAt = renewed.obtainedAt;
+      this.applyToken(renewed);
       if (this.onTokenRenewed) await this.onTokenRenewed(renewed);
       await this.store.addLog({
         run_id: runId,
@@ -162,6 +158,56 @@ class SyncEngine {
         created_at: this.nowSeconds(),
       });
       return { action: 'failed', reason: 'AUTO_REFRESH_FAILED' };
+    }
+  }
+
+  /** 把新令牌写入内存中的客户端，本轮后续请求立即生效。 */
+  applyToken(token) {
+    this.jst.accessToken = token.accessToken;
+    this.jst.refreshTokenValue = token.refreshToken;
+    this.jst.tokenObtainedAt = token.obtainedAt;
+  }
+
+  /**
+   * 自动获取初始令牌（首次启动 / 令牌过期）。
+   *
+   * 官方 docId=23：getInitToken 的 code 是调用方自定义的六位字符串，
+   * 不需要用户去聚水潭后台取，也不需要浏览器授权跳转。
+   * 失败时给出可操作的错误（App Secret 错、IP 未加白名单等），并落执行记录，不静默。
+   */
+  async acquireInitialToken(runId, reason) {
+    try {
+      const token = await this.jst.initToken();
+      this.applyToken(token);
+      if (this.onTokenRenewed) await this.onTokenRenewed(token);
+      await this.store.addLog({
+        run_id: runId,
+        order_code: null,
+        direction: 'jst->mall',
+        action: 'token',
+        status: 'success',
+        reason: 'AUTO_INIT_TOKEN',
+        detail: JSON.stringify({ trigger: reason, expires_in: token.expiresIn }),
+        created_at: this.nowSeconds(),
+      });
+      return { action: 'acquired' };
+    } catch (error) {
+      await this.store.addLog({
+        run_id: runId,
+        order_code: null,
+        direction: 'jst->mall',
+        action: 'token',
+        status: 'failed',
+        reason: 'JST_INIT_TOKEN_FAILED',
+        detail: JSON.stringify({
+          trigger: reason,
+          message: error.message,
+          code: error.code,
+          hint: '请检查聚水潭 App Key / App Secret 是否正确，以及本机出口 IP 是否已加入聚水潭 IP 白名单',
+        }).slice(0, 2000),
+        created_at: this.nowSeconds(),
+      });
+      return { action: 'failed', reason: 'JST_INIT_TOKEN_FAILED' };
     }
   }
 
@@ -1083,8 +1129,10 @@ class SyncEngine {
       // 云端无人值守，必须在每轮开头检查并续期，否则 30 天后必然失效。
       // 过期未续时直接中断本轮，避免用失效令牌空转并产生大量失败记录。
       const tokenState = await this.ensureFreshToken(runId);
-      if (tokenState.action === 'blocked') {
-        message = `聚水潭令牌已过期，需人工重新授权：${tokenState.reason}`;
+      if (tokenState.action === 'blocked' || tokenState.action === 'failed') {
+        // 获取/续期失败：中断本轮，避免用失效令牌空转产生大量失败记录。
+        // 错误详情已落执行记录（含「检查 App Secret / IP 白名单」的可操作提示）。
+        message = `聚水潭令牌获取或续期失败（${tokenState.reason}），请查看执行记录中的具体原因`;
         await this.store.finishRun({
           id: runId,
           finished_at: this.nowSeconds(),

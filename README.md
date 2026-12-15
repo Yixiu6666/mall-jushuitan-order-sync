@@ -17,7 +17,8 @@
 bash start.sh        # macOS / Linux；Windows 双击 start.bat
 ```
 
-脚本会自动检查 Node 版本、校验数据目录、启动服务并打开浏览器。
+**不用装 Node**：项目 `runtime/` 目录内置 Node v22.24.0（macOS arm64/x64、Windows x64、Linux x64），
+启动脚本自动选用。脚本会校验数据目录、启动服务并打开浏览器。
 首次启动的随机口令会打印在终端，同时写入 `data/INITIAL_PASSWORD.txt`。
 
 完整说明（环境要求、切换真实模式、数据备份与迁移、常见问题）见
@@ -25,11 +26,25 @@ bash start.sh        # macOS / Linux；Windows 双击 start.bat
 
 > 同事之间各自部署一套，不要共用同一份数据目录。
 
+> **关于 Git LFS**：`runtime/` 下的 Node 二进制通过 Git LFS 管理（单文件 87–125MB，超过 GitHub 普通文件限制）。
+> 用 git 克隆时需要先安装 LFS 再拉取：
+>
+> ```bash
+> git lfs install
+> git clone https://github.com/Yixiu6666/mall-jushuitan-order-sync.git
+> cd mall-jushuitan-order-sync
+> git lfs pull        # 如果 clone 时 LFS 没自动下载
+> ```
+>
+> 没装 LFS 直接 clone 会只得到几百字节的指针文件，启动脚本会退回系统 Node 并打印提示。
+> **最省事的方式是直接下载分享的 ZIP 部署包**，里面是真实二进制，解压即用。
+
 ---
 
 ## 一、快速开始（本机）
 
-要求 Node.js ≥ 22.5（使用内置 `node:sqlite`，**无第三方依赖**，不需要 `npm install`）。
+要求 Node.js ≥ 22.5（使用内置 `node:sqlite`）。**项目已内置 Node v22.24.0**，通常无需自行安装；
+`runtime/` 未覆盖的罕见平台（如 Linux ARM）会回退系统 Node 并打印提示。无第三方依赖，不需要 `npm install`。
 
 ```bash
 cd 商城聚水潭订单同步    # 进入解压后的项目目录
@@ -61,7 +76,7 @@ SYNC_ADMIN_PASSWORD='你的管理口令' npm start
 ### 验收测试
 
 ```bash
-node test/run.js          # 75 例业务与 adapter 测试
+node test/run.js          # 87 例业务与 adapter 测试
 node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 ```
 
@@ -104,21 +119,27 @@ node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 - 可在界面「首跑回补（分钟）」显式调整，范围 0–43200 分钟；填 0 等同默认 60 分钟。
 - 游标 `mallCursor` 每轮推进到本轮窗口结束时刻，下一轮左边界回退 5 分钟形成重叠，配合幂等去重避免漏单。
 
-### 2.2.1 聚水潭令牌续期（官方 docId=23）
+### 2.2.1 聚水潭令牌自动获取与续期（官方 docId=23）
 
-聚水潭自研应用的 `access_token` / `refresh_token` 有效期均为 **30 天**，且必须在过期前续期：
+**用户不需要填令牌。** 只配置 App Key、App Secret、shop_id，令牌由程序全自动管理
+（聚水潭自研应用的 `code` 是调用方自定义的随机六位字符串，不需要浏览器授权跳转）：
 
 | 规则 | 实现 |
 | --- | --- |
+| 首次获取 | `POST /openWeb/auth/getInitToken`，`grant_type=authorization_code`，`code` 为 `crypto.randomBytes` 生成的 6 位字母数字 |
+| 签名 | 与业务接口一致：`app_secret + 字典序拼接(key+value)` → MD5 小写 |
+| 没有令牌 / 已过期 | 引擎每轮开头自动调 `getInitToken`，加密落库，**不需要人工重新授权** |
 | 续期端点 | `POST https://openapi.jushuitan.com/openWeb/auth/refreshToken` |
 | 请求参数 | `app_key` / `timestamp` / `grant_type=refresh_token` / `charset=utf-8` / `refresh_token` / `scope=all` / `sign` |
 | 15 天内刷新无效 | `tokenStatus()` 返回 `fresh`，引擎跳过续期，不浪费调用 |
 | 到期前 12 小时内必须刷新 | 满 15 天后引擎每轮开头自动续期，不等到最后窗口 |
 | 刷新成功后旧 token 仍有 5 分钟有效期 | 新 token 立即加密落库，本轮后续请求即用新 token |
-| 过期未续无法刷新 | 引擎中断本轮并记 `JST_TOKEN_EXPIRED`，界面显示「已过期，需重新授权」 |
+| 获取失败 | 引擎中断本轮并记 `JST_INIT_TOKEN_FAILED`，附可操作提示（检查 App Secret / IP 白名单） |
 
-界面「连接与配置 → 聚水潭开放平台 → 令牌状态」显示到期时间、可否续期及明确原因，
-并提供「立即续期」按钮（真实模式可用）。续期记录写入 `sync_logs`，`action=token`，可核查。
+界面「连接与配置 → 聚水潭开放平台 → 连接状态」显示「已连接，令牌有效，剩余约 N 天」等
+面向用户的文案，**不提供令牌输入框**；`/api/settings` 也不再接受 `jstAccessToken` /
+`jstRefreshToken`（旧库里已加密保存的令牌继续使用，不丢）。
+「立即检查」按钮按需获取或续期；记录写入 `sync_logs`，`action=token`，可核查。
 
 ### 2.3 跳过 / 关单 / 已上传后取消退款
 
@@ -310,7 +331,7 @@ CloudBase 云函数默认超时 60 秒，超时后整轮结果丢失、锁要等
 | 参数 | 值 |
 | --- | --- |
 | `app_key` | 开放平台应用 Key |
-| `access_token` | 授权获得，有效期 30 天 |
+| `access_token` | 程序自动获取（`getInitToken`），有效期 30 天，加密存库，用户不填 |
 | `timestamp` | 秒级 UNIX 时间戳，与服务器时差 ≤ 10 分钟 |
 | `charset` | 固定 `utf-8` |
 | `version` | 固定 `2` |
@@ -479,7 +500,9 @@ HTTP/1.1 401 Unauthorized
 | 游标重叠 | 订单 `update_time` 早于游标 120 秒 | 仍被捞到并上传 |
 | 未授权访问 | 无 Cookie 请求 `/api/state`、`/api/control` | 均 401 |
 | 令牌续期 | 满 15 天后每轮自动续期，新 token 加密落库 | `AUTO_REFRESHED`，本轮继续同步 |
-| 令牌过期 | 超过 30 天未续 | 中断本轮，`JST_TOKEN_EXPIRED`，不发起上传 |
+| 令牌过期 | 超过 30 天未续 | 自动重新获取，不落待处理、不中断 |
+| 令牌首获 | 只有 App Key + App Secret，无令牌 | 首轮自动 `getInitToken`，加密落库后继续同步 |
+| 令牌首获失败 | `getInitToken` 返回签名错误 | 中断本轮，`JST_INIT_TOKEN_FAILED` 并附排查提示 |
 | 批量上限 | 单轮配额 3 单，共 8 单待上传 | 首轮 3 单、游标不动；次轮补齐且不重复 |
 | 时间预算 | 每单 20 秒、预算 45 秒、共 6 单 | 主动截断、游标不动、无硬超时 |
 | 待处理退避 | 1 个多包裹老单 + 1 个新发货单，回传配额 1 | 老单退避让位，新单成功回传 |
@@ -599,8 +622,10 @@ HTTP/1.1 401 Unauthorized
 
 ```
 商城聚水潭订单同步/
-├── start.sh                    一键启动（macOS/Linux，含 Node 版本与目录自检）
+├── start.sh                    一键启动（macOS/Linux，优先用预置运行时，含目录自检）
 ├── start.bat                   一键启动（Windows，等价逻辑）
+├── 启动订单同步.command          macOS 双击入口
+├── runtime/                    预置 Node v22.24.0（Git LFS）：darwin-arm64 / darwin-x64 / linux-x64 / win-x64
 ├── scripts/preflight.js        启动前自检（版本/目录可写，可单测）
 ├── server/index.js              HTTP 服务（认证、路由、调度）
 ├── src/
@@ -613,7 +638,7 @@ HTTP/1.1 401 Unauthorized
 │   ├── crypto.js                凭证加密
 │   └── mock.js                  模拟数据源（与真实客户端同接口）
 ├── public/                      前端（index.html / styles.css / app.js）
-├── test/run.js                  验收测试（75 例，模拟数据）
+├── test/run.js                  验收测试（87 例，模拟数据）
 ├── test/deploy-smoke.js         CloudBase 部署冒烟测试（17 例）
 ├── deploy/local/                本地部署说明（同事自用，推荐）
 │   └── README.md                环境要求、三步启动、备份迁移、常见问题

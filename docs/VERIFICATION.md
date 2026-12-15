@@ -6,7 +6,7 @@
 运行方式：
 
 ```bash
-node test/run.js          # 75 例业务与 adapter 测试
+node test/run.js          # 87 例业务与 adapter 测试
 node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 ```
 
@@ -14,7 +14,7 @@ node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 
 ---
 
-## 一、业务测试 `test/run.js`（75 例）
+## 一、业务测试 `test/run.js`（87 例）
 
 ### 1. 签名与字段映射
 
@@ -105,7 +105,9 @@ node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 | SYNC_COOKIE_SECURE=true 时登录响应 Set-Cookie 含 Secure；默认不含 | 起两个真实 App 实例（随机端口），分别断言登录响应的 `Set-Cookie` 含 / 不含 `; Secure` |
 | /api/health 无需鉴权，返回 mode/running/nodeVersion，且不含凭证字样 | 无 Cookie 请求返回 200；断言 `mode`、`running` 为 boolean、`nodeVersion` 形如 `v22.x`；正文不含 `password`/`token`/`secret`/`cipher`，也不含实际管理员口令 |
 | 首次启动生成 data/INITIAL_PASSWORD.txt（0600），已有 data 时不覆盖 | 断言文件存在、权限 `0600`、内容含实际口令；同一 data 目录二次启动后文件内容逐字节不变，且旧口令仍可登录 |
-| start.sh 版本检查：模拟低版本 Node 给出下载地址提示 | 注入 `v18.20.4` 断言判定不可启动，提示含实际版本、最低要求、`nodejs.org` 下载地址与 `node:sqlite` 原因；另覆盖 `v22.4.0`/`v22.5.0`/`v23.0.0` 边界与非法字符串 |
+| start.sh 版本检查：模拟低版本 Node 提示重新获取完整项目 | 注入 `v18.20.4` 断言判定不可启动，提示含实际版本、最低要求 22.5、`node:sqlite` 原因，并指向「预置运行时缺失或损坏，请重新解压/克隆完整项目」而非外部下载地址；另覆盖 `v22.4.0`/`v22.5.0`/`v23.0.0` 边界与非法字符串 |
+| 预置运行时存在且可用，隔离 PATH 下仍能启动 | 检查四个平台二进制存在、`runtime/darwin-arm64/node -v` 为 `v22.24.0`、`node:sqlite` 可 require；`PATH=/usr/bin:/bin` 下仍能定位 |
+| 隔离 PATH（无 node）时 start.sh 用预置运行时启动并 health 200 | `PATH=/usr/bin:/bin` 实际执行 `start.sh`，断言服务监听、`/api/health` 返回 200，日志含「使用预置运行时」而非报错 |
 | SYNC_HOST 未设时默认 127.0.0.1；显式设置可改变监听地址 | 清空环境变量后构造 App，断言 `host === '127.0.0.1'`、`cookieSecure === false`（本机默认行为不变） |
 | 存库的管理员口令（密文）不出现在任何 API 响应里 | 登录后遍历 `/api/state`、`/api/settings`、`/api/me`、`/api/health`，断言响应不含 `adminPassword` 字段名、口令密文与明文 |
 
@@ -130,15 +132,21 @@ node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 | adapter 捕获：发货接口不自动重试（写操作） | 服务器直接断开连接，断言只调用 1 次且抛出 `retryable=true` |
 | Node 18 兼容：无 context.source 时长整型仍在解析阶段保真 | 模拟无 reviver context 的环境，19 位整数仍为字符串；字符串内数字、小数、指数不被改动 |
 
-### 9. 聚水潭令牌续期
+### 9. 聚水潭令牌自动获取与续期
 
 | 测试名 | 实际覆盖 |
 | --- | --- |
 | 聚水潭令牌状态：未配置 / 15 天内不可刷新 / 到期窗口 / 已过期 | 五种时间点分别断言 `missing` / `fresh` / `ok` / `expiring` / `expired` |
+| adapter 捕获：getInitToken 端点、POST、grant_type、6 位 code 与签名（官方 docId=23） | 本地服务器断言 URL 为 `/openWeb/auth/getInitToken`、方法 POST、`grant_type=authorization_code`、`code` 为 6 位字母数字、`sign` 与官方 MD5 规则一致 |
+| getInitToken 失败（签名不匹配）抛出带 code 的明确错误 | 平台返回 `code=100`，断言抛错且错误消息含平台 code，不返回伪令牌 |
 | adapter 捕获：refreshToken 端点、参数与签名（官方 docId=23） | 断言 URL、POST、`grant_type=refresh_token`、`scope=all`、签名与官方规则一致 |
 | 续期失败（平台拒绝）不回写本地令牌 | 平台返回 `code=100`，断言抛错且内存中的旧 token 未被污染 |
 | 引擎在到期窗口自动续期并加密持久化新令牌 | 满 15 天后每轮自动续期，断言回调被调用、日志记 `AUTO_REFRESHED`、本轮继续同步 |
-| 引擎在令牌过期未续时中断真实同步，不空转 | 超过 30 天，断言本轮 `failed` 且未调用上传 |
+| 令牌过期后自动重新获取，不落 JST_TOKEN_EXPIRED 待处理 | 超过 30 天，断言引擎调 `getInitToken` 拿到新令牌、落库、本轮继续上传；待处理列表无 `JST_TOKEN_EXPIRED` |
+| initToken 失败时给出可操作错误并中断本轮，不静默 | 平台拒绝，断言本轮 `failed`、未调用上传、待处理含 `JST_INIT_TOKEN_FAILED` 且 hint 提到 App Secret / IP 白名单 |
+| 真实模式只填 App Key + App Secret 即可创建聚水潭客户端（无需手工填令牌） | `rebuildClients` 在无 token 时仍创建客户端，引擎首轮自动补齐令牌 |
+| /api/settings 忽略传入的 token 字段，不覆盖程序已获取的令牌 | POST 带 `jstAccessToken` / `jstRefreshToken`，断言落库值不变、响应不回显 |
+| 页面不再出现 Access Token / Refresh Token 字样 | 读取 `public/index.html` 与 `public/app.js`，断言不含这两个字样 |
 
 ### 10. 批量上限与时间预算
 
@@ -288,6 +296,65 @@ node test/deploy-smoke.js # 17 例 CloudBase 部署冒烟测试
 **未覆盖**：Windows `start.bat` 未在真实 Windows 环境执行（本机为 macOS），
 其逻辑与 `start.sh` 对等但缺少实机验证；macOS 双击 `start.sh` 的「右键 → 打开」
 路径也未实测（本次用终端执行）。
+
+### 预置运行时 + 令牌自动获取验收（2026-12-15）
+
+本轮解决两个「同事拿到包跑不起来 / 跑起来还要填令牌」的实际阻塞。
+
+**一、预置 Node 运行时（不再依赖系统 PATH）**
+
+根因：一休双击 `.command` 时系统命中的是 `/usr/local/bin/node`（v20.13.1，低于 22.5），
+而 `/opt/homebrew/bin/node` 是 v22.24.0，PATH 顺序导致同一台机器两种结果。
+
+| 步骤 | 操作 | 实际结果 |
+| --- | --- | --- |
+| 1 | 从 nodejs.org 下载 v22.24.0 四平台包，解出二进制放入 `runtime/{darwin-arm64,darwin-x64,linux-x64,win-x64}/` | 四个二进制 87–125MB，`darwin-arm64/node -v` = `v22.24.0`，`node:sqlite` 可用 |
+| 2 | `git lfs install --local && git lfs track "runtime/**"`，提交 `.gitattributes` | `git lfs ls-files` 列出 4 个文件，`git show :runtime/darwin-arm64/node` 为 LFS 指针（`version https://git-lfs.github.com/spec/v1`）而非二进制 |
+| 3 | 改造 `start.sh` / `start.bat`（`.command` 只转发到 `start.sh`） | `uname` 判断平台 → 优先 `runtime/<platform>/node`；缺失才回退系统 Node 并打印「未找到预置运行时，使用系统 Node vX.Y.Z」 |
+| 4 | 隔离 PATH 实测：`PATH=/usr/bin:/bin SYNC_OPEN_BROWSER=0 bash start.sh` | 自检通过 → 服务启动 → `/api/health` 200，日志确认使用预置运行时 |
+| 5 | preflight 报错文案 | 改为「预置的 Node 运行时缺失或损坏，请重新解压部署包或重新克隆完整项目」，保留 `node:sqlite` 技术说明作为兜底 |
+
+**二、聚水潭令牌全自动（用户只填 App Key / App Secret / shop_id）**
+
+官方 docId=23 明确：`getInitToken` 的 `code` 是调用方**随机创建的六位字符串（自定义值）**，
+不需要用户去聚水潭后台取，也不需要浏览器授权跳转。
+
+| 步骤 | 操作 | 实际结果 |
+| --- | --- | --- |
+| 1 | `src/jushuitan.js` 新增 `initToken()` | POST `/openWeb/auth/getInitToken`，`grant_type=authorization_code`，`code` 由 `crypto.randomBytes` 生成 6 位字母数字，签名复用 `signParams` |
+| 2 | `src/engine.js` 每轮开头 `ensureFreshToken` | 无令牌或已过期 → 自动 `initToken` 并加密落库；满 15 天 → `refreshToken`；不再产生 `JST_TOKEN_EXPIRED` 待处理 |
+| 3 | `server/index.js` `rebuildClients` | 只要 `appKey + appSecret` 即可创建客户端，token 可为空 |
+| 4 | `/api/settings` | 不再接受 `jstAccessToken` / `jstRefreshToken`；旧库已加密保存的令牌继续使用 |
+| 5 | 前端 | 删除两个 token 输入框；状态框改为「连接状态」，文案「已连接，令牌有效，剩余约 N 天」「正在自动获取令牌…」 |
+| 6 | 获取失败 | 落 `JST_INIT_TOKEN_FAILED` 待处理，hint 指向 App Secret 与 IP 白名单，不静默 |
+
+**三、模拟面板确认（无需改代码）**
+
+8787 端口此前跑的是旧进程，页面没有 `mockPanel`。主管重启服务后，用 Kimi WebBridge
+后台标签页实测：`mockPanel` 的 `hidden=false`、`display=block`、`visible=true`，
+文案「模拟操作 / 仅在模拟模式显示，不发起任何真实请求」。
+截图：`docs/screenshots/mock-panel-visible.png`。
+
+**四、干净解压 + 隔离 PATH 实测（部署包 `20261215-v2`）**
+
+| 步骤 | 操作 | 实际结果 |
+| --- | --- | --- |
+| 1 | 打包，排除 `data/`、`.git/`、`docs/screenshots/` | ZIP 146MB，`unzip -l` 确认三者条目数均为 0 |
+| 2 | 解压到 `/tmp/pkg-v2-test`，检查顶层结构 | 顶层直接是项目根（`start.sh`、`server/`、`src/`、`runtime/`），无嵌套目录 |
+| 3 | 检查 ZIP 内二进制是真实文件而非 LFS 指针 | `file runtime/darwin-arm64/node` = Mach-O 64-bit executable arm64；头部字节 `cffa edfe`（Mach-O 魔数），非 `version https://git-lfs` |
+| 4 | 干净副本跑 `node test/run.js` + `node test/deploy-smoke.js` | 87/87、17/17 |
+| 5 | `PATH=/usr/bin:/bin SYNC_OPEN_BROWSER=0 PORT=8797 bash start.sh`（PATH 中确认无 node） | 日志「使用预置 Node 运行时：runtime/darwin-arm64/node」「自检通过：Node v22.24.0」→ 服务启动 |
+| 6 | `curl /api/health`（无 Cookie） | `200`，`mode=mock`、`running=false`、`nodeVersion=v22.24.0`、`dataDirWritable=true`，无凭证字段 |
+| 7 | 用 `data/INITIAL_PASSWORD.txt` 里的口令 `POST /api/auth/login` | `200`，`Set-Cookie` 含 `HttpOnly; SameSite=Strict`，不含 `Secure`（本机默认） |
+| 8 | 带 Cookie 访问 `/api/state`、`/` | 分别 `200`、`200` |
+| 9 | 无 Cookie 访问 `/api/state` | `401` |
+
+**未覆盖**
+
+- Windows `start.bat` + `runtime/win-x64/node.exe` 未在真实 Windows 实机执行（本机为 macOS），
+  只验证了二进制存在、`start.bat` 逻辑与 `start.sh` 对等。
+- GitHub LFS 推送后的克隆拉取见下方「LFS 推送验证」（推送完成后补记）。
+  若同事 clone 后 `runtime/` 是几百字节的指针文件，执行 `git lfs pull` 即可。
 
 ## 四、UI 设计来源
 

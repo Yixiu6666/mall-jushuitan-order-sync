@@ -195,6 +195,97 @@ class JushuitanClient {
   }
 
   /**
+   * 首次获取令牌（官方 docId=23「商家自研系统授权流程」）。
+   *
+   * 端点：POST https://openapi.jushuitan.com/openWeb/auth/getInitToken
+   * 参数：app_key / timestamp / grant_type=authorization_code / charset / code / sign
+   *
+   * 关键事实：`code` 是**调用方自己随机生成的六位字符串**（官方原文「随机创建六位字符串，
+   * 自定义值」），不需要用户去聚水潭后台取，也不需要浏览器授权跳转。
+   * 所以令牌完全可以由程序自动获取，用户只需填 App Key + App Secret + 店铺编号。
+   *
+   * 本方法只调用一次，不自动重试。
+   *
+   * @returns {{accessToken: string, refreshToken: string, expiresIn: number, obtainedAt: number}}
+   */
+  async initToken() {
+    // 六位字母数字：官方要求「随机创建六位字符串，自定义值」
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+    const bytes = crypto.randomBytes(6);
+    const code = Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
+    if (code.length !== 6) throw new Error('生成授权 code 失败');
+
+    const params = {
+      app_key: this.appKey,
+      timestamp: String(Math.floor(Date.now() / 1000)),
+      grant_type: 'authorization_code',
+      charset: 'utf-8',
+      code,
+    };
+    params.sign = signParams(this.appSecret, params);
+
+    let response;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      response = await this.fetch(`${this.baseUrl}/openWeb/auth/getInitToken`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8',
+          Accept: 'application/json',
+        },
+        body: new URLSearchParams(params).toString(),
+        signal: controller.signal,
+      });
+    } catch (error) {
+      clearTimeout(timer);
+      throw new JushuitanError(`获取聚水潭令牌失败（网络）: ${error.message}`, {
+        endpoint: '/openWeb/auth/getInitToken',
+        retryable: true,
+      });
+    }
+    clearTimeout(timer);
+
+    const text = await response.text();
+    let payload;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      throw new JushuitanError(`聚水潭授权返回非 JSON（HTTP ${response.status}）`, {
+        httpStatus: response.status,
+        endpoint: '/openWeb/auth/getInitToken',
+        retryable: response.status >= 500,
+        raw: text.slice(0, 500),
+      });
+    }
+    if (!response.ok || payload?.code !== 0) {
+      throw new JushuitanError(
+        `获取聚水潭令牌失败: code=${payload?.code} ${payload?.msg || ''}`,
+        {
+          code: payload?.code,
+          httpStatus: response.status,
+          endpoint: '/openWeb/auth/getInitToken',
+          retryable: false,
+          raw: payload,
+        },
+      );
+    }
+    const data = payload?.data || {};
+    if (!data.access_token || !data.refresh_token) {
+      throw new JushuitanError('聚水潭授权返回缺少 access_token / refresh_token', {
+        endpoint: '/openWeb/auth/getInitToken',
+        raw: payload,
+      });
+    }
+    return {
+      accessToken: String(data.access_token),
+      refreshToken: String(data.refresh_token),
+      expiresIn: Number(data.expires_in || TOKEN_LIFETIME_SECONDS),
+      obtainedAt: Math.floor(Date.now() / 1000),
+    };
+  }
+
+  /**
    * 续期令牌（官方 docId=23「二、更新access_token、refresh_token」）。
    *
    * 端点：POST https://openapi.jushuitan.com/openWeb/auth/refreshToken

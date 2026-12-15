@@ -13,20 +13,44 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-# 找 node：优先 PATH，其次常见安装位置（同事可能用 nvm/fnm 装的）
+# 定位 Node：优先用项目内置的 runtime/<platform>/node，彻底摆脱对系统 PATH 的依赖。
+# 一休的机器上 /usr/local/bin/node 是 v20、/opt/homebrew/bin/node 是 v22，
+# PATH 顺序不同结果就不同——预置运行时就是为了让这件事不再依赖环境。
+PLATFORM="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  arm64|aarch64) ARCH_KEY="arm64" ;;
+  x86_64|amd64) ARCH_KEY="x64" ;;
+  *) ARCH_KEY="$ARCH" ;;
+esac
+if [ "$PLATFORM" = "darwin" ]; then
+  RUNTIME_KEY="darwin-$ARCH_KEY"
+elif [ "$PLATFORM" = "linux" ]; then
+  RUNTIME_KEY="linux-$ARCH_KEY"
+else
+  RUNTIME_KEY=""
+fi
+
 NODE_BIN="${NODE_BIN:-}"
+if [ -z "$NODE_BIN" ] && [ -n "$RUNTIME_KEY" ] && [ -x "$SCRIPT_DIR/runtime/$RUNTIME_KEY/node" ]; then
+  NODE_BIN="$SCRIPT_DIR/runtime/$RUNTIME_KEY/node"
+  echo "使用预置 Node 运行时：runtime/$RUNTIME_KEY/node"
+fi
+
 if [ -z "$NODE_BIN" ]; then
+  # 预置运行时缺失（如 Linux ARM 等未覆盖的平台），回退系统 PATH
   if command -v node >/dev/null 2>&1; then
     NODE_BIN="$(command -v node)"
-  elif [ -x "/usr/local/bin/node" ]; then
-    NODE_BIN="/usr/local/bin/node"
   elif [ -x "/opt/homebrew/bin/node" ]; then
     NODE_BIN="/opt/homebrew/bin/node"
+  elif [ -x "/usr/local/bin/node" ]; then
+    NODE_BIN="/usr/local/bin/node"
   else
-    echo "未找到 node 命令。"
-    echo "本工具需要 Node.js >= 22.5，请安装后重试：https://nodejs.org/zh-cn/download"
+    echo "未找到预置 Node 运行时，系统 PATH 里也没有 node。"
+    echo "请重新解压部署包或重新克隆完整项目（预置运行时随项目一起分发）。"
     exit 1
   fi
+  echo "未找到预置运行时，使用系统 Node $("$NODE_BIN" -v 2>/dev/null || echo '未知版本')"
 fi
 
 # 启动前自检（版本、数据目录可写）

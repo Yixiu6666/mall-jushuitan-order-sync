@@ -1,7 +1,7 @@
 {
-  "ranAt": "2026-12-15T09:16:53.325Z",
-  "total": 79,
-  "passed": 79,
+  "ranAt": "2026-12-15T09:44:40.149Z",
+  "total": 87,
+  "passed": 87,
   "failed": 0,
   "cases": [
     {
@@ -117,6 +117,14 @@
       "ok": true
     },
     {
+      "name": "adapter 捕获：getInitToken 端点、POST、grant_type、6 位 code 与签名（官方 docId=23）",
+      "ok": true
+    },
+    {
+      "name": "getInitToken 失败（签名不匹配）抛出带 code 的明确错误",
+      "ok": true
+    },
+    {
       "name": "adapter 捕获：refreshToken 端点、参数与签名（官方 docId=23）",
       "ok": true
     },
@@ -129,7 +137,11 @@
       "ok": true
     },
     {
-      "name": "引擎在令牌过期未续时中断真实同步，不空转",
+      "name": "令牌过期后自动重新获取，不落 JST_TOKEN_EXPIRED 待处理",
+      "ok": true
+    },
+    {
+      "name": "initToken 失败时给出可操作错误并中断本轮，不静默",
       "ok": true
     },
     {
@@ -293,11 +305,31 @@
       "ok": true
     },
     {
-      "name": "start.sh 版本检查：模拟低版本 Node 给出下载地址提示",
+      "name": "start.sh 版本检查：模拟低版本 Node 提示重新获取完整项目",
       "ok": true
     },
     {
       "name": "SYNC_HOST 未设时默认 127.0.0.1；显式设置可改变监听地址",
+      "ok": true
+    },
+    {
+      "name": "真实模式只填 App Key + App Secret 即可创建聚水潭客户端（无需手工填令牌）",
+      "ok": true
+    },
+    {
+      "name": "/api/settings 忽略传入的 token 字段，不覆盖程序已获取的令牌",
+      "ok": true
+    },
+    {
+      "name": "页面不再出现 Access Token / Refresh Token 字样",
+      "ok": true
+    },
+    {
+      "name": "预置运行时存在且可用，隔离 PATH 下仍能启动",
+      "ok": true
+    },
+    {
+      "name": "隔离 PATH（无 node）时 start.sh 用预置运行时启动并 health 200",
       "ok": true
     },
     {

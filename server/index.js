@@ -310,12 +310,15 @@ class App {
 
     this.realMall = appId && mallAppSecret ? new WshotoClient({ appId, appSecret: mallAppSecret }) : null;
     this.realJst =
-      appKey && appSecret && accessToken
+      // 只要 App Key + App Secret 就能创建客户端：accessToken 为空时引擎会自动调
+      // getInitToken 获取（官方 docId=23 的 code 是自定义六位串，不需要用户填）。
+      // 库里已有加密 token 则继续复用，不丢。
+      appKey && appSecret
         ? new JushuitanClient({
             appKey,
             appSecret,
-            accessToken,
-            refreshToken,
+            accessToken: accessToken || undefined,
+            refreshToken: refreshToken || undefined,
             tokenObtainedAt: this.jstTokenObtainedAt,
           })
         : null;
@@ -514,6 +517,19 @@ class App {
     }
   }
 
+  /** 把新获取/续期的聚水潭令牌加密落库，并同步到内存中的客户端。 */
+  applyJstToken(token) {
+    this.secrets.jstAccessToken = this.cipher.encrypt(token.accessToken);
+    this.secrets.jstRefreshToken = this.cipher.encrypt(token.refreshToken);
+    this.jstTokenObtainedAt = token.obtainedAt;
+    if (this.realJst) {
+      this.realJst.accessToken = token.accessToken;
+      this.realJst.refreshTokenValue = token.refreshToken;
+      this.realJst.tokenObtainedAt = token.obtainedAt;
+    }
+    this.saveSettings({});
+  }
+
   stop() {
     if (this.timer) clearInterval(this.timer);
     if (this.server) this.server.close();
@@ -703,44 +719,52 @@ class App {
         applyCred('mallAppSecret', 'mallAppSecret');
         applyCred('jstAppKey', 'jstAppKey');
         applyCred('jstAppSecret', 'jstAppSecret');
-        applyCred('jstAccessToken', 'jstAccessToken');
-        applyCred('jstRefreshToken', 'jstRefreshToken');
-        // 用户显式录入新令牌时，重置获取时间为现在（用于计算 30 天到期）
-        if (creds.jstAccessToken && creds.jstAccessToken !== MASK) {
-          this.jstTokenObtainedAt = Math.floor(Date.now() / 1000);
-        }
+        // 令牌不再由用户填写：官方 docId=23 的 getInitToken 的 code 是调用方
+        // 自定义的六位字符串，程序可自动获取。这里显式忽略传入的 token 字段，
+        // 避免把用户误填的值覆盖掉程序已获取的令牌。
+        // 库里已有加密 token 时继续复用（见 rebuildClients），不丢。
 
         this.saveSettings(patch);
         return sendJson(res, 200, { ok: true, settings: this.publicSettings() });
       }
 
       /**
-       * 主动续期聚水潭令牌。必须在过期前 12 小时内调用才有效，
-       * 且距获取不足 15 天时平台拒绝。成功后新 token 立即加密落库。
+       * 主动获取/续期聚水潭令牌。
+       *
+       * - 无令牌或已过期：调 getInitToken 重新获取（code 为自定义六位串，无需人工授权）
+       * - 有令牌且满 15 天：调 refreshToken 续期
+       * - 有令牌但未满 15 天：平台拒绝刷新，直接返回当前状态
        */
       if (req.method === 'POST' && pathname === '/api/token/refresh') {
         if (this.settings.mode !== 'real') {
-          return sendJson(res, 400, { error: '仅真实模式可续期聚水潭令牌' });
+          return sendJson(res, 400, { error: '仅真实模式可连接聚水潭' });
         }
         if (!this.realJst) {
-          return sendJson(res, 400, { error: '聚水潭客户端未就绪' });
+          return sendJson(res, 400, { error: '请先填写聚水潭 App Key 与 App Secret 并保存' });
         }
         const status = this.realJst.tokenStatus();
-        if (status.level === 'expired') {
-          return sendJson(res, 409, { error: 'access_token 已过期且无法续期，请重新授权获取新令牌', token: this.jstTokenStatus() });
+        const needInit = !this.realJst.accessToken || status.level === 'missing' || status.level === 'expired';
+        if (needInit) {
+          try {
+            const token = await this.realJst.initToken();
+            this.applyJstToken(token);
+            return sendJson(res, 200, { ok: true, action: 'acquired', token: this.jstTokenStatus() });
+          } catch (error) {
+            return sendJson(res, 502, {
+              error: `获取聚水潭令牌失败：${error.message}。请检查 App Key / App Secret 是否正确，以及本机出口 IP 是否已加入聚水潭 IP 白名单。`,
+              token: this.jstTokenStatus(),
+            });
+          }
         }
-        if (status.level !== 'expiring' && status.level !== 'ok') {
-          return sendJson(res, 409, { error: `当前不可续期：${status.message}`, token: this.jstTokenStatus() });
+        if (status.level === 'fresh') {
+          return sendJson(res, 200, { ok: true, action: 'not-needed', token: this.jstTokenStatus() });
         }
         try {
           const renewed = await this.realJst.refreshToken();
-          this.secrets.jstAccessToken = this.cipher.encrypt(renewed.accessToken);
-          this.secrets.jstRefreshToken = this.cipher.encrypt(renewed.refreshToken);
-          this.jstTokenObtainedAt = renewed.obtainedAt;
-          this.saveSettings({});
-          return sendJson(res, 200, { ok: true, token: this.jstTokenStatus() });
+          this.applyJstToken(renewed);
+          return sendJson(res, 200, { ok: true, action: 'refreshed', token: this.jstTokenStatus() });
         } catch (error) {
-          return sendJson(res, 502, { error: `聚水潭续期失败：${error.message}`, token: this.jstTokenStatus() });
+          return sendJson(res, 502, { error: `续期聚水潭令牌失败：${error.message}`, token: this.jstTokenStatus() });
         }
       }
 
