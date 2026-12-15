@@ -228,6 +228,9 @@
     $('#startBtn').disabled = s.running;
     $('#pauseBtn').disabled = !s.running;
 
+    $('#mockPanel').classList.toggle('hidden', s.mode !== 'mock');
+    renderMockOrderSelect();
+
     const hasMall = s.credentials.mallAppId && s.credentials.mallAppSecret;
     const hasJst = s.credentials.jstAppKey && s.credentials.jstAppSecret && s.credentials.jstAccessToken;
     $('#mallMeta').textContent = s.mode === 'mock' ? '模拟数据源' : hasMall ? '已配置' : '未配置';
@@ -289,6 +292,7 @@
       </tr>`,
       )
       .join('');
+    renderMockOrderSelect();
   }
 
   async function loadRuns() {
@@ -356,6 +360,79 @@
     state.afterSales = data.afterSales || [];
     renderAfterSales();
   }
+
+  // ---------- 模拟操作（仅模拟模式） ----------
+
+  function renderMockOrderSelect() {
+    const select = $('#mockOrderSelect');
+    if (!select) return;
+    const current = select.value;
+    const orders = (state.orders || []).filter((o) => o.status === 'uploaded' || o.status === 'delivered');
+    select.innerHTML =
+      '<option value="">先执行一轮同步，再选择</option>' +
+      orders
+        .map(
+          (o) =>
+            `<option value="${escapeHtml(o.order_code)}">${escapeHtml(o.order_code)}（${statusLabel(o.status)}）</option>`,
+        )
+        .join('');
+    if (current && orders.some((o) => o.order_code === current)) select.value = current;
+  }
+
+  function mockOrderCode() {
+    const code = $('#mockOrderSelect').value;
+    if (!code) toast('请先在下拉框选择一笔订单', true);
+    return code;
+  }
+
+  async function mockAction(label, path, body) {
+    const box = $('#mockResult');
+    box.textContent = `${label}中…`;
+    box.className = 'check-result';
+    try {
+      const data = await api(path, { method: 'POST', body: JSON.stringify(body) });
+      box.className = 'check-result ok';
+      box.textContent = `${label}成功${data.afterSaleSn ? `，售后单号 ${data.afterSaleSn}` : ''}。点「立即执行一次」让同步跑一轮。`;
+      await refreshAll();
+    } catch (error) {
+      if (error.message !== '未登录') {
+        box.className = 'check-result bad';
+        box.textContent = `${label}失败：${error.message}`;
+      }
+    }
+  }
+
+  $('#mockSeedBtn').addEventListener('click', () =>
+    mockAction('生成模拟订单', '/api/mock/seed', { count: 3 }),
+  );
+
+  $('#mockShipBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    // 聚水潭 so_id 即商城订单号（见 src/mapping.js buildUploadPayload）
+    mockAction('模拟 ERP 发货', '/api/mock/ship', { soId: orderCode });
+  });
+
+  $('#mockAfterSaleBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    mockAction('模拟买家申请售后', '/api/mock/aftersale', { orderCode, returnType: 1, refundStatus: 1 });
+  });
+
+  $('#mockRefundBtn').addEventListener('click', () => {
+    const orderCode = mockOrderCode();
+    if (!orderCode) return;
+    const as = (state.afterSales || []).find((a) => a.order_code === orderCode);
+    if (!as) {
+      toast('这笔订单还没有售后单，先点「模拟买家申请售后」并执行一轮', true);
+      return;
+    }
+    mockAction('模拟 ERP 确认退款', '/api/mock/aftersale-status', {
+      afterSaleSn: as.after_sale_sn,
+      status: 'Confirmed',
+      shopStatus: 'SUCCESS',
+    });
+  });
 
   const MALL_AS_LABEL = {
     1: '待审核',

@@ -208,9 +208,12 @@ class App {
     if (this.settings.mode === 'mock') {
       this.realMall = null;
       this.realJst = null;
+      // 模拟模式不要求用户先填店铺编号，否则首次体验会全部落到待处理。
+      // 这里只给引擎一个占位值，真实模式仍严格要求用户显式配置。
+      const mockSettings = { ...this.settings, jstShopId: this.settings.jstShopId || '1' };
       this.engine = new SyncEngine({
         store: this.store,
-        settings: this.settings,
+        settings: mockSettings,
         clients: { mall: this.mockMall, jst: this.mockJst, mode: 'mock' },
         logger: this.logger,
       });
@@ -709,6 +712,16 @@ class App {
         }
         const body = JSON.parse((await readBody(req)) || '{}');
         const soId = String(body.soId || '');
+        // 未显式传 items 时，按商城订单明细构造整单发货，和真实 ERP 的回传结构一致。
+        // 留空会让引擎以 JST_ITEMS_MISSING 拦截，那是给「明细缺失」场景准备的保护。
+        const mockOrder = soId ? this.mockMall.orders.get(soId) : null;
+        const derivedItems = mockOrder
+          ? (mockOrder.detail_list || []).map((item) => ({
+              outer_oi_id: String(item.order_detail_id),
+              sku_id: String(item.sku_no || item.sku_id || ''),
+              qty: Number(item.goods_num || 1),
+            }))
+          : [];
         const rows = body.rows || [
           {
             so_id: soId,
@@ -717,7 +730,7 @@ class App {
             lc_id: body.lcId || 'SF',
             logistics_company: body.company || '顺丰速运',
             l_id: body.lId || 'SF1234567890123',
-            items: body.items || [],
+            items: body.items || derivedItems,
           },
         ];
         this.mockJst.markShipped(soId, rows);

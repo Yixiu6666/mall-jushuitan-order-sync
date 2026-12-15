@@ -123,6 +123,30 @@
         </div>
       </div>
 
+      <div class="panel mock-panel hidden" id="mockPanel">
+        <div class="panel-head">
+          <h3>模拟操作</h3>
+          <span class="hint">仅在模拟模式显示，不发起任何真实请求</span>
+        </div>
+        <p class="note">
+          用下面的按钮走一遍完整流程：先「生成模拟订单」→ 启动同步或立即执行 → 订单会上传到模拟 ERP；
+          再点「模拟 ERP 发货」→ 下一轮执行会把物流回传到模拟商城。
+          想试售后，先对某单「模拟申请售后」→ 执行 → 再「模拟 ERP 确认退款」→ 执行。
+        </p>
+        <div class="mock-actions">
+          <button id="mockSeedBtn" class="ghost" type="button">生成 3 笔模拟订单</button>
+          <button id="mockShipBtn" class="ghost" type="button">模拟 ERP 整单发货</button>
+          <button id="mockAfterSaleBtn" class="ghost" type="button">模拟买家申请售后</button>
+          <button id="mockRefundBtn" class="ghost" type="button">模拟 ERP 确认退款</button>
+        </div>
+        <div class="mock-target">
+          <label class="field"><span>对哪笔订单操作（发货 / 售后）</span>
+            <select id="mockOrderSelect"><option value="">先执行一轮同步，再选择</option></select>
+          </label>
+          <div id="mockResult" class="check-result"></div>
+        </div>
+      </div>
+
       <div class="panel">
         <div class="panel-head"><h3>最近执行</h3><a href="#" data-jump="runs" class="mini">全部记录 →</a></div>
         <div class="table-wrap">

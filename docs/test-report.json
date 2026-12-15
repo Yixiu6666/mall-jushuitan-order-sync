@@ -1,7 +1,7 @@
 {
-  "ranAt": "2026-12-15T08:50:59.362Z",
-  "total": 75,
-  "passed": 75,
+  "ranAt": "2026-12-15T09:05:33.176Z",
+  "total": 77,
+  "passed": 77,
   "failed": 0,
   "cases": [
     {
@@ -302,6 +302,14 @@
     },
     {
       "name": "存库的管理员口令（密文）不出现在任何 API 响应里",
+      "ok": true
+    },
+    {
+      "name": "模拟模式未填 shop_id 也能上传，不落 JST_SHOP_ID_NOT_CONFIGURED",
+      "ok": true
+    },
+    {
+      "name": "模拟 ERP 发货不传 items 时自动按商城明细构造，回传能通过商品行校验",
       "ok": true
     }
   ]

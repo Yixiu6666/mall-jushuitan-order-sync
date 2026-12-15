@@ -2150,6 +2150,78 @@ async function test(name, fn) {
     }
   });
 
+  await test('模拟模式未填 shop_id 也能上传，不落 JST_SHOP_ID_NOT_CONFIGURED', async () => {
+    const running = await startTestApp({ tag: 'mock-no-shopid' });
+    try {
+      const login = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/auth/login',
+        body: { password: running.app.adminPassword },
+      });
+      const headers = { Cookie: login.headers['set-cookie'][0].split(';')[0] };
+      assert.strictEqual(running.app.settings.jstShopId, '', '前置：用户未配置 shop_id');
+
+      await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/mock/seed',
+        headers,
+        body: { count: 1 },
+      });
+      const run = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/control',
+        headers,
+        body: { action: 'run' },
+      });
+      assert.strictEqual(run.json.result.stats.uploaded, 1, '应成功上传 1 单');
+      const orders = await requestJson(running.port, { pathname: '/api/orders', headers });
+      assert.strictEqual(orders.json.orders[0].status, 'uploaded');
+      assert.notStrictEqual(orders.json.orders[0].last_error, 'JST_SHOP_ID_NOT_CONFIGURED');
+    } finally {
+      await running.stop();
+    }
+  });
+
+  await test('模拟 ERP 发货不传 items 时自动按商城明细构造，回传能通过商品行校验', async () => {
+    const running = await startTestApp({ tag: 'mock-ship-derived-items' });
+    try {
+      const login = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/auth/login',
+        body: { password: running.app.adminPassword },
+      });
+      const headers = { Cookie: login.headers['set-cookie'][0].split(';')[0] };
+      const seeded = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/mock/seed',
+        headers,
+        body: { count: 1 },
+      });
+      await requestJson(running.port, { method: 'POST', pathname: '/api/control', headers, body: { action: 'run' } });
+      const orderCode = seeded.json.seeded[0];
+
+      // 只传 soId，不传 items，模拟用户在界面点「模拟 ERP 整单发货」
+      const ship = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/mock/ship',
+        headers,
+        body: { soId: orderCode },
+      });
+      assert.strictEqual(ship.json.ok, true);
+      const run = await requestJson(running.port, {
+        method: 'POST',
+        pathname: '/api/control',
+        headers,
+        body: { action: 'run' },
+      });
+      assert.strictEqual(run.json.result.stats.delivered, 1, '应回传 1 单');
+      const orders = await requestJson(running.port, { pathname: '/api/orders', headers });
+      assert.strictEqual(orders.json.orders[0].status, 'delivered');
+    } finally {
+      await running.stop();
+    }
+  });
+
   // ---------- 汇总 ----------
   const passed = results.filter((r) => r.ok).length;
   const failed = results.filter((r) => !r.ok);
