@@ -1,0 +1,12 @@
+{
+  "name": "sync-timer",
+  "version": "1.0.0",
+  "private": true,
+  "main": "app.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@cloudbase/node-sdk": "^4.2.2"
+  }
+}

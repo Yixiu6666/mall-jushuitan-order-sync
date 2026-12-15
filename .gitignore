@@ -1,0 +1,20 @@
+data/
+*.log
+.DS_Store
+
+# 本地运行数据与凭证，永不提交
+data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+.master.key
+.env
+.env.*
+
+# 本机截图与编辑器文件
+docs/screenshots/
+.vscode/
+.idea/
+node_modules/
+npm-debug.log*

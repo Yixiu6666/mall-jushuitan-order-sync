@@ -1,0 +1,308 @@
+{
+  "ranAt": "2026-12-15T08:50:59.362Z",
+  "total": 75,
+  "passed": 75,
+  "failed": 0,
+  "cases": [
+    {
+      "name": "聚水潭签名与官方示例向量一致",
+      "ok": true
+    },
+    {
+      "name": "仅已付款 + 待发货 + 快递订单可上传",
+      "ok": true
+    },
+    {
+      "name": "订单报文金额自洽，pay.amount 等于应付",
+      "ok": true
+    },
+    {
+      "name": "金额不平时拒绝上传而非静默改写",
+      "ok": true
+    },
+    {
+      "name": "订单号与 SKU 按字符串保真，不丢精度",
+      "ok": true
+    },
+    {
+      "name": "模拟订单往返：上传 → 发货 → 回传商城",
+      "ok": true
+    },
+    {
+      "name": "多包裹拦截，不拼接单号",
+      "ok": true
+    },
+    {
+      "name": "部分出库拦截，不提前标记发货",
+      "ok": true
+    },
+    {
+      "name": "未知物流公司进入待处理，不猜测",
+      "ok": true
+    },
+    {
+      "name": "商城已有不同物流单号时保护手工发货",
+      "ok": true
+    },
+    {
+      "name": "暂停后定时触发不执行",
+      "ok": true
+    },
+    {
+      "name": "重启后从数据库恢复游标并续跑",
+      "ok": true
+    },
+    {
+      "name": "重复运行不重复上传",
+      "ok": true
+    },
+    {
+      "name": "超时/限流后先查后重试，已存在则不重复上传",
+      "ok": true
+    },
+    {
+      "name": "连续失败进入失败态且可重试",
+      "ok": true
+    },
+    {
+      "name": "单条失败不阻塞其余订单",
+      "ok": true
+    },
+    {
+      "name": "上传失败单不进入回传队列（状态独立）",
+      "ok": true
+    },
+    {
+      "name": "上传失败重试不依赖商城更新时间窗口（旧失败单不漏）",
+      "ok": true
+    },
+    {
+      "name": "已传 ERP 后商城出现退款标记时阻止自动回传",
+      "ok": true
+    },
+    {
+      "name": "已传 ERP 后商城标记取消时阻止自动回传",
+      "ok": true
+    },
+    {
+      "name": "凭证加密存储且不回显明文",
+      "ok": true
+    },
+    {
+      "name": "密钥不匹配时解密失败而非返回明文",
+      "ok": true
+    },
+    {
+      "name": "缺少物流单号或过短时不回传",
+      "ok": true
+    },
+    {
+      "name": "游标带重叠窗口，边界订单不漏",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：订单列表用 GET + JSON body + Content-Length",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：token 错误码 10001 触发刷新重试",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：发货接口不自动重试（写操作）",
+      "ok": true
+    },
+    {
+      "name": "聚水潭令牌状态：未配置 / 15 天内不可刷新 / 到期窗口 / 已过期",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：refreshToken 端点、参数与签名（官方 docId=23）",
+      "ok": true
+    },
+    {
+      "name": "续期失败（平台拒绝）不回写本地令牌",
+      "ok": true
+    },
+    {
+      "name": "引擎在到期窗口自动续期并加密持久化新令牌",
+      "ok": true
+    },
+    {
+      "name": "引擎在令牌过期未续时中断真实同步，不空转",
+      "ok": true
+    },
+    {
+      "name": "Node 18 兼容：无 context.source 时长整型仍在解析阶段保真",
+      "ok": true
+    },
+    {
+      "name": "商城详情不可用时进入待处理，不回传",
+      "ok": true
+    },
+    {
+      "name": "任一侧商品明细缺失时进入待处理，不回传",
+      "ok": true
+    },
+    {
+      "name": "聚水潭商品行身份对不上时进入待处理，不回传",
+      "ok": true
+    },
+    {
+      "name": "物流行属于其他订单时拦截，不串单",
+      "ok": true
+    },
+    {
+      "name": "物流分页未拉全时进入待处理，不回传",
+      "ok": true
+    },
+    {
+      "name": "商城状态不是待发货时不写发货接口",
+      "ok": true
+    },
+    {
+      "name": "商城发货网络不确定时进入待处理，下轮先读详情确认",
+      "ok": true
+    },
+    {
+      "name": "曾进入待处理或发货失败的订单不会被重新上传",
+      "ok": true
+    },
+    {
+      "name": "大量已完结订单不会饿死老的待回传订单",
+      "ok": true
+    },
+    {
+      "name": "触及拉单分页上限时不推进游标，避免漏单",
+      "ok": true
+    },
+    {
+      "name": "空页但 hasMore=true 时视为未读完，不推进游标",
+      "ok": true
+    },
+    {
+      "name": "模拟与生产的游标、锁、运行状态互不串用",
+      "ok": true
+    },
+    {
+      "name": "上传响应不明确成功时按不确定处理，不写 uploaded",
+      "ok": true
+    },
+    {
+      "name": "单轮上传配额用尽时不推进游标，下轮继续处理余量",
+      "ok": true
+    },
+    {
+      "name": "待处理订单退避，不占用回传配额饿死新上传单",
+      "ok": true
+    },
+    {
+      "name": "时间预算耗尽时主动停止拉单，不触发云函数硬超时",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：售后查询读 data.datas（官方 docId=38 结构）",
+      "ok": true
+    },
+    {
+      "name": "adapter 捕获：售后上传读 data.datas（官方 docId=41 结构）",
+      "ok": true
+    },
+    {
+      "name": "rowversion 解析：十进制 / 0x 前缀 / 纯十六进制 / 非法值",
+      "ok": true
+    },
+    {
+      "name": "ts 不可解析时不推进售后游标（保守，不静默丢数据）",
+      "ok": true
+    },
+    {
+      "name": "售后报文映射：仅退款（type / good_status / outer_oi_id / amount 正确）",
+      "ok": true
+    },
+    {
+      "name": "售后报文映射：退货退款（普通退货 + 退回物流）",
+      "ok": true
+    },
+    {
+      "name": "售后报文映射：换货同时含换货与退货两条明细",
+      "ok": true
+    },
+    {
+      "name": "缺 order_detail_id 时拒绝上传，防止 ERP 整单退款",
+      "ok": true
+    },
+    {
+      "name": "after_sale_sn 幂等：重复扫描不重复上传",
+      "ok": true
+    },
+    {
+      "name": "聚水潭售后增量：start_ts 推进 + 分页不漏 + 异常不推进",
+      "ok": true
+    },
+    {
+      "name": "两端退款金额差超过 1 分 → pending 不推进",
+      "ok": true
+    },
+    {
+      "name": "商城无售后写入接口 → pending 且原因码 MALL_AFTERSALE_NO_WRITE_API",
+      "ok": true
+    },
+    {
+      "name": "商城售后已终态时不越级（Confirmed 但商城已完成 → none）",
+      "ok": true
+    },
+    {
+      "name": "发货前退款：阻止自动回传且重传订单标记 refund_status（MALL_REFUND_IN_PROGRESS 不回归）",
+      "ok": true
+    },
+    {
+      "name": "商城 refund_status=1 拦截不回归（原有 MALL_REFUND_IN_PROGRESS）",
+      "ok": true
+    },
+    {
+      "name": "售后上传失败退避重试，手动执行绕过退避",
+      "ok": true
+    },
+    {
+      "name": "未配置聚水潭店铺编号时不发出报文，记 pending 而非失败重试",
+      "ok": true
+    },
+    {
+      "name": "一行买 3 件只退 1 件：不判整单退款，仅标记该行 refund_status",
+      "ok": true
+    },
+    {
+      "name": "同一行多张售后单累计达整行数量时才判整单退款",
+      "ok": true
+    },
+    {
+      "name": "500 个已跟踪订单时售后扫描调用有上界，新订单优先被覆盖",
+      "ok": true
+    },
+    {
+      "name": "SYNC_COOKIE_SECURE=true 时登录响应 Set-Cookie 含 Secure；默认不含",
+      "ok": true
+    },
+    {
+      "name": "/api/health 无需鉴权，返回 mode/running/nodeVersion，且不含凭证字样",
+      "ok": true
+    },
+    {
+      "name": "首次启动生成 data/INITIAL_PASSWORD.txt（0600），已有 data 时不覆盖",
+      "ok": true
+    },
+    {
+      "name": "start.sh 版本检查：模拟低版本 Node 给出下载地址提示",
+      "ok": true
+    },
+    {
+      "name": "SYNC_HOST 未设时默认 127.0.0.1；显式设置可改变监听地址",
+      "ok": true
+    },
+    {
+      "name": "存库的管理员口令（密文）不出现在任何 API 响应里",
+      "ok": true
+    }
+  ]
+}

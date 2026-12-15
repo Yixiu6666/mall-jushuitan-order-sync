@@ -1,0 +1,17 @@
+{
+  "name": "mall-jushuitan-order-sync",
+  "version": "1.0.0",
+  "private": true,
+  "description": "企微管家商城与聚水潭订单同步网站：新订单上传 ERP，ERP 发货后回传商城",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "test": "node test/run.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "keywords": ["jushuitan", "wshoto", "order-sync", "erp"],
+  "license": "UNLICENSED"
+}

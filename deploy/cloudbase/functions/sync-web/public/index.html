@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>商城 · 聚水潭订单同步</title>
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<!-- ============ 登录 ============ -->
+<div id="login" class="login hidden">
+  <div class="login-card">
+    <div class="brand-mark"><img src="/wshoto-white.png" alt="微盛·企微管家" /></div>
+    <h1>商城 ⇄ 聚水潭<br/>订单同步控制台</h1>
+    <p class="login-sub">企微管家商城新订单上传聚水潭，ERP 发货后自动回传商城。</p>
+    <form id="loginForm">
+      <label for="pwd">管理口令</label>
+      <input id="pwd" type="password" autocomplete="current-password" placeholder="请输入管理口令" required />
+      <button type="submit">进入控制台</button>
+      <div id="loginErr" class="err hidden"></div>
+    </form>
+    <div class="login-foot">凭证 AES-256-GCM 加密存储 · 服务端会话 · 不回显明文</div>
+  </div>
+</div>
+
+<!-- ============ 主界面 ============ -->
+<div id="accessDenied" class="login hidden">
+  <div class="login-card">
+    <div class="brand-mark"><img src="/wshoto-white.png" alt="微盛·企微管家" /></div>
+    <h1>无权访问</h1>
+    <p class="login-sub" data-denied-reason>当前账号无权访问本应用。</p>
+    <div class="login-foot">请通过 WorkBuddy 应用入口打开，或联系管理员将你加入授权成员名单。</div>
+  </div>
+</div>
+
+<div id="app" class="app hidden">
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <img src="/wshoto-white.png" alt="微盛·企微管家" />
+      </div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="overview" class="active">总览</button>
+        <button data-tab="settings">连接与配置</button>
+        <button data-tab="orders">订单关联</button>
+        <button data-tab="runs">执行记录</button>
+        <button data-tab="pending">待处理</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span id="modeBadge" class="badge badge-mock">模拟</span>
+      <span id="runBadge" class="badge badge-paused">已暂停</span>
+      <button id="logoutBtn" class="ghost-btn">退出</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- ===== 总览 ===== -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="hero">
+        <div class="hero-main">
+          <div class="eyebrow">SYNC PIPELINE</div>
+          <h2>商城 → 聚水潭 → 商城</h2>
+          <p class="hero-desc">新订单按更新时间增量上传 ERP；ERP 整单发货后，把物流公司与单号回传商城。拆单、多包裹、部分出库一律拦截。</p>
+          <div class="hero-actions">
+            <button id="startBtn" class="primary">▶ 启动同步</button>
+            <button id="pauseBtn" class="ghost" disabled>❚❚ 暂停</button>
+            <button id="runNowBtn" class="ghost">立即执行一次</button>
+          </div>
+        </div>
+        <div class="hero-clock">
+          <div class="clock-label">最近执行</div>
+          <div id="lastRun" class="clock-value">—</div>
+          <div class="clock-rule"></div>
+          <div class="clock-label">下次执行</div>
+          <div id="nextRun" class="clock-value">—</div>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="stat-k">已上传 ERP</div><div class="stat-v" id="stUploaded">0</div><div class="stat-n">mall → jst</div></div>
+        <div class="stat"><div class="stat-k">已回传商城</div><div class="stat-v" id="stDelivered">0</div><div class="stat-n">jst → mall</div></div>
+        <div class="stat"><div class="stat-k">待人工处理</div><div class="stat-v warn" id="stPending">0</div><div class="stat-n">需复核</div></div>
+        <div class="stat"><div class="stat-k">失败</div><div class="stat-v danger" id="stFailed">0</div><div class="stat-n">可重试</div></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>链路状态</h3>
+            <button id="checkBtn" class="mini">测连接</button>
+          </div>
+          <div id="checkResult" class="check-result">点击「测连接」验证两端鉴权。</div>
+          <div class="pipeline">
+            <div class="node">
+              <div class="node-name">企微管家商城</div>
+              <div class="node-meta" id="mallMeta">未配置</div>
+            </div>
+            <div class="arrow">
+              <div class="arrow-line"></div>
+              <div class="arrow-label">上传订单</div>
+            </div>
+            <div class="node">
+              <div class="node-name">聚水潭 ERP</div>
+              <div class="node-meta" id="jstMeta">未配置</div>
+            </div>
+            <div class="arrow back">
+              <div class="arrow-line"></div>
+              <div class="arrow-label">回传物流</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>调度</h3></div>
+          <div class="kv">
+            <div class="kv-row"><span>执行间隔</span><b id="kvInterval">5 分钟</b></div>
+            <div class="kv-row"><span>运行状态</span><b id="kvRunning">已暂停</b></div>
+            <div class="kv-row"><span>数据环境</span><b id="kvMode">模拟</b></div>
+            <div class="kv-row"><span>增量游标</span><b id="kvCursor">—</b></div>
+          </div>
+          <p class="note">服务器按 <code>nextRunAt</code> 判定到期，重启后从数据库恢复，不依赖浏览器或本机。</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>最近执行</h3><a href="#" data-jump="runs" class="mini">全部记录 →</a></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>时间</th><th>触发</th><th>上传</th><th>回传</th><th>待处理</th><th>失败</th><th>结果</th></tr></thead>
+            <tbody id="recentRuns"><tr><td colspan="7" class="empty">暂无执行记录</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 配置 ===== -->
+    <section id="tab-settings" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head"><h3>数据环境</h3><span class="hint">模拟与真实物理隔离，切换需重新保存</span></div>
+        <div class="seg" id="modeSeg">
+          <button data-mode="mock" class="active">模拟数据</button>
+          <button data-mode="real">真实接口</button>
+        </div>
+        <p class="note" id="modeNote">模拟模式不发起任何外部请求，可独立验收全部流程。</p>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>企微管家商城</h3></div>
+          <label class="field"><span>AppID</span><input id="mallAppId" placeholder="企微管家颁发的应用ID" /></label>
+          <label class="field"><span>AppSecret</span><input id="mallAppSecret" type="password" placeholder="留空表示保持不变" /></label>
+          <p class="note">订单列表 <code>type=3</code> 按更新时间增量；发货接口仅支持整单发货，成功后转「待收货」。</p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>聚水潭开放平台</h3></div>
+          <label class="field"><span>App Key</span><input id="jstAppKey" placeholder="开放平台应用 Key" /></label>
+          <label class="field"><span>App Secret</span><input id="jstAppSecret" type="password" placeholder="留空表示保持不变" /></label>
+          <label class="field"><span>Access Token</span><input id="jstAccessToken" type="password" placeholder="授权后获得，有效期 30 天" /></label>
+          <label class="field"><span>Refresh Token</span><input id="jstRefreshToken" type="password" placeholder="用于到期前续期；留空表示保持不变" /></label>
+          <label class="field"><span>店铺编号 shop_id</span><input id="jstShopId" placeholder="仅支持「商家自有商城」站点" /></label>
+          <p class="note">接口：<code>/open/jushuitan/orders/upload</code>、<code>/open/logistic/query</code>，版本 <code>2</code>。</p>
+          <div class="token-box">
+            <div class="token-head"><span>令牌状态</span><button id="refreshTokenBtn" class="mini" type="button">立即续期</button></div>
+            <div id="tokenStatus" class="token-status">未配置</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel">
+          <div class="panel-head"><h3>调度策略</h3></div>
+          <label class="field"><span>执行间隔（分钟）</span><input id="intervalMinutes" type="number" min="1" max="1440" value="5" /></label>
+          <label class="field"><span>首跑回补（分钟，0 = 默认回看 60 分钟）</span><input id="backfillMinutes" type="number" min="0" max="43200" value="0" /></label>
+          <div class="kv-row"><span>支付口径</span><b>仅 pay_status = 1</b></div>
+          <div class="kv-row"><span>上传范围</span><b>待发货 + 快递发货</b></div>
+          <p class="note">核销类、虚拟发货、无需快递订单不上传；已关闭、售后中、已上传订单跳过。</p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>物流公司映射</h3><span class="hint">聚水潭编码 → 商城编码</span></div>
+          <textarea id="expressMapping" class="code" rows="10" spellcheck="false"></textarea>
+          <label class="check"><input id="allowPassThrough" type="checkbox" /> 未命中时允许直接透传聚水潭编码</label>
+          <p class="note">未命中且未开启透传时，订单进入待处理，不猜测、不截断匹配。</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h3>SKU 映射（可选）</h3><span class="hint">商城 SKU 编码 → 聚水潭商品编码</span></div>
+        <textarea id="skuMapping" class="code" rows="5" spellcheck="false" placeholder='{"SKU001":"A321232"}'></textarea>
+      </div>
+
+      <div class="save-bar">
+        <span class="save-note">凭证加密后存库，保存后仅显示掩码，不会回显明文。</span>
+        <button id="saveBtn" class="primary">保存配置</button>
+      </div>
+    </section>
+
+    <!-- ===== 订单 ===== -->
+    <section id="tab-orders" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head">
+          <div class="seg" id="orderSeg">
+            <button data-oseg="orders" class="active">订单</button>
+            <button data-oseg="aftersales">售后</button>
+          </div>
+          <button id="refreshOrders" class="mini">刷新</button>
+        </div>
+        <div id="orderSub-orders">
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>商城订单号</th><th>聚水潭单号</th><th>状态</th><th>上传时间</th><th>回传时间</th><th>说明</th></tr></thead>
+            <tbody id="orderRows"><tr><td colspan="6" class="empty">暂无订单</td></tr></tbody>
+          </table>
+        </div>
+        </div>
+        <div id="orderSub-aftersales" class="hidden">
+        <div class="panel-note">
+          商城 → 聚水潭按 <code>after_sale_sn</code> 幂等上传；聚水潭 → 商城方向<b>商城没有售后写入接口</b>，
+          状态推进只生成待办（<code>MALL_AFTERSALE_NO_WRITE_API</code>），需人工在商城后台处理，不会自动退款。
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>售后单号</th><th>商城订单号</th><th>类型</th><th>退款金额</th><th>商城状态</th><th>聚水潭状态</th><th>同步结果</th><th>说明</th></tr></thead>
+            <tbody id="afterSaleRows"><tr><td colspan="8" class="empty">暂无售后单</td></tr></tbody>
+          </table>
+        </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 执行记录 ===== -->
+    <section id="tab-runs" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head"><h3>执行批次</h3><button id="refreshRuns" class="mini">刷新</button></div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead><tr><th>开始时间</th><th>触发方式</th><th>上传</th><th>回传</th><th>跳过</th><th>待处理</th><th>失败</th><th>结果</th></tr></thead>
+            <tbody id="runRows"><tr><td colspan="8" class="empty">暂无记录</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h3>逐条日志</h3><span class="hint">最近 200 条</span></div>
+        <div class="table-wrap">
+          <table class="data-table mono-table">
+            <thead><tr><th>时间</th><th>方向</th><th>订单号</th><th>动作</th><th>结果</th><th>原因</th></tr></thead>
+            <tbody id="logRows"><tr><td colspan="6" class="empty">暂无日志</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 待处理 ===== -->
+    <section id="tab-pending" class="tab-panel">
+      <div class="panel">
+        <div class="panel-head">
+          <h3>待人工处理</h3>
+          <div class="seg" id="pendingSeg">
+            <button data-pseg="all" class="active">全部</button>
+            <button data-pseg="order">订单</button>
+            <button data-pseg="aftersale">售后</button>
+          </div>
+          <span class="hint">不自动重试写操作，避免重复发货</span>
+        </div>
+        <div id="pendingList" class="pending-list"><div class="empty">暂无待处理项</div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>

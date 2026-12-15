@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "openapi": []
+  },
+  "runtime": "Nodejs18",
+  "handler": "app.main",
+  "timeout": 60,
+  "memorySize": 256,
+  "triggers": [
+    {
+      "name": "everyMinute",
+      "type": "timer",
+      "config": "0 * * * * * *"
+    }
+  ]
+}
